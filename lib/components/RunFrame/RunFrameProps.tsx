@@ -136,6 +136,8 @@ export interface RunFrameProps {
     className?: string
   }
 
+  firmwareSimulationApiBaseUrl?: string
+
   evalWebWorkerBlobUrl?: string
 
   evalVersion?: string

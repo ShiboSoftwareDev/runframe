@@ -88,6 +88,7 @@ export interface RunFrameWithApiProps {
   evalWebWorkerBlobUrl?: string
   showFileMenu?: boolean
   schematicSvgOptions?: RunFrameProps["schematicSvgOptions"]
+  firmwareSimulationApiBaseUrl?: string
   platformConfig?: RunFrameProps["platformConfig"]
   isCli?: boolean
 
@@ -304,6 +305,7 @@ export const RunFrameWithApi = (props: RunFrameWithApiProps) => {
       onChangeShouldLoadLatestEval={props.onChangeShouldLoadLatestEval}
       isCli={props.isCli}
       schematicSvgOptions={props.schematicSvgOptions}
+      firmwareSimulationApiBaseUrl={props.firmwareSimulationApiBaseUrl}
       isLoadingFiles={isLoadingFiles}
       evalVersion={props.evalVersion}
       forceLatestEvalVersion={props.forceLatestEvalVersion}

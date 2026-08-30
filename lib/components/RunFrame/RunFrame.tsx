@@ -655,6 +655,7 @@ export const RunFrame = (props: RunFrameProps) => {
         defaultTab={props.defaultTab}
         availableTabs={props.availableTabs}
         schematicSvgOptions={props.schematicSvgOptions}
+        firmwareSimulationApiBaseUrl={props.firmwareSimulationApiBaseUrl}
         showToggleFullScreen={props.showToggleFullScreen}
         autoroutingGraphics={autoroutingGraphics}
         autoroutingLog={autoroutingLog}

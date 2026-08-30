@@ -19,6 +19,7 @@ export type TabId =
   | "pinout"
   | "cad"
   | "analog_simulation"
+  | "firmware_simulation"
   | "bom"
   | "circuit_json"
   | "errors"
@@ -46,6 +47,11 @@ export interface PreviewContentProps {
    * Defaults to false.
    */
   hideSchematicInAnalogSimulation?: boolean
+  /**
+   * Base URL for the local firmware simulation RPC API. When provided, the
+   * firmware simulation tab is available.
+   */
+  firmwareSimulationApiBaseUrl?: string
   showCodeTab?: boolean
   showRenderLogTab?: boolean
   codeTabContent?: React.ReactNode

@@ -13,6 +13,7 @@ declare global {
     TSCIRCUIT_RUNFRAME_STATIC_FILE_LIST?: CircuitJsonFileReference[]
     TSCIRCUIT_DEFAULT_MAIN_COMPONENT_PATH?: string
     TSCIRCUIT_PACKAGE_NAME?: string
+    TSCIRCUIT_EVAL_WEB_WORKER_URL?: string
   }
 }
 
@@ -31,7 +32,9 @@ const parseTabFromHash = (): TabId => {
   const params = new URLSearchParams(hash)
   const tab = params.get("tab")?.toLowerCase()?.trim()
   if (!tab) return "pcb"
-  if (["pcb", "schematic", "cad"].includes(tab)) return tab as TabId
+  if (["pcb", "schematic", "cad", "firmware_simulation"].includes(tab)) {
+    return tab as TabId
+  }
   return "pcb" as TabId
 }
 
@@ -80,7 +83,7 @@ const runframeStandaloneProps: ComponentProps<typeof RunFrameWithApi> = {
   evalWebWorkerBlobUrl: INJECT_TSCIRCUIT_EVAL_WEB_WORKER_BLOB_URL.includes(
     "<--",
   )
-    ? undefined
+    ? window.TSCIRCUIT_EVAL_WEB_WORKER_URL
     : INJECT_TSCIRCUIT_EVAL_WEB_WORKER_BLOB_URL,
   enableFetchProxy: INJECT_ENABLE_FETCH_PROXY.includes("<--")
     ? undefined

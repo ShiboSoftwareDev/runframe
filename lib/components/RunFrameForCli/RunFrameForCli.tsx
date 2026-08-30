@@ -65,6 +65,7 @@ export const RunFrameForCli = (props: RunFrameForCliProps) => {
         showToggleFullScreen={false}
         evalWebWorkerBlobUrl={evalWebWorkerBlobUrl}
         apiBaseUrl={props.apiBaseUrl}
+        firmwareSimulationApiBaseUrl={cacheApiBaseUrl}
         platformConfig={platformConfig}
         isCli={true}
         showFilesSwitch

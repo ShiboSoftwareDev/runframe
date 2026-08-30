@@ -68,6 +68,7 @@ import {
   CrispFeedbackButton,
   shouldShowCrispFeedbackButton,
 } from "./CrispFeedbackButton"
+import { FirmwareSimulationViewer } from "../FirmwareSimulationViewer/FirmwareSimulationViewer"
 
 declare global {
   interface Window {
@@ -79,6 +80,7 @@ const dropdownMenuItems = [
   "assembly",
   "pinout",
   "analog_simulation",
+  "firmware_simulation",
   "bom",
   "circuit_json",
   "errors",
@@ -136,6 +138,7 @@ export const CircuitJsonPreview = ({
   projectName,
   schematicSvgOptions,
   hideSchematicInAnalogSimulation = false,
+  firmwareSimulationApiBaseUrl,
   onRerunWithDebug,
   solverEvents,
   onPcbBoundsSelected,
@@ -412,20 +415,26 @@ export const CircuitJsonPreview = ({
                 )}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <div className="rf-whitespace-nowrap rf-p-2 rf-mr-1 rf-cursor-pointer rf-relative">
+                    <button
+                      type="button"
+                      aria-label="More views"
+                      className="rf-whitespace-nowrap rf-p-2 rf-mr-1 rf-cursor-pointer rf-relative"
+                    >
                       <EllipsisIcon className="rf-w-4 rf-h-4" />
                       {((circuitJsonErrors && circuitJsonErrors.length > 0) ||
                         errorMessage) && (
                         <span className="rf-inline-flex rf-absolute rf-top-[6px] rf-right-[4px] rf-items-center rf-justify-center rf-w-1 rf-h-1 rf-ml-2 rf-text-[8px] rf-font-bold rf-text-white rf-bg-red-500 rf-rounded-full" />
                       )}
-                    </div>
+                    </button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent className="rf-*:text-xs rf-z-[101]">
                     {dropdownMenuItems
                       .filter(
                         (item) =>
-                          !availableTabs ||
-                          availableTabs.includes(item as TabId),
+                          (item !== "firmware_simulation" ||
+                            firmwareSimulationApiBaseUrl !== undefined) &&
+                          (!availableTabs ||
+                            availableTabs.includes(item as TabId)),
                       )
                       .map((item) => (
                         <DropdownMenuItem
@@ -786,6 +795,35 @@ export const CircuitJsonPreview = ({
               </div>
             </TabsContent>
           )}
+
+          {firmwareSimulationApiBaseUrl &&
+            (!availableTabs ||
+              availableTabs.includes("firmware_simulation")) && (
+              <TabsContent value="firmware_simulation">
+                <div
+                  className={cn(
+                    "rf-overflow-hidden",
+                    isFullScreen
+                      ? "rf-h-[calc(100vh-60px)]"
+                      : "rf-h-full rf-min-h-[620px]",
+                  )}
+                >
+                  <ErrorBoundary
+                    fallback={<div>Error loading Firmware Simulation</div>}
+                  >
+                    {circuitJson ? (
+                      <FirmwareSimulationViewer
+                        circuitJson={circuitJson}
+                        apiBaseUrl={firmwareSimulationApiBaseUrl}
+                        schematicSvgOptions={schematicSvgOptions}
+                      />
+                    ) : (
+                      <PreviewEmptyState onRunClicked={onRunClicked} />
+                    )}
+                  </ErrorBoundary>
+                </div>
+              </TabsContent>
+            )}
 
           {(!availableTabs || availableTabs.includes("bom")) && (
             <TabsContent value="bom">
