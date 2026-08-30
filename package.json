@@ -20,7 +20,7 @@
   "scripts": {
     "start": "bun run build:css && concurrently 'bun run cosmos' 'bun run build:css:watch'",
     "build": "bun run build:css && bun run build:standalone && bun run build:standalone-preview && bun run build:lib",
-    "build:lib": "tsup-node lib/preview.ts lib/runner.ts --external react-query schematic-symbols lucide-react circuit-to-svg @tscircuit/props --platform browser --format esm --dts",
+    "build:lib": "NODE_OPTIONS=--max-old-space-size=8192 tsup-node lib/preview.ts lib/runner.ts --external react-query schematic-symbols lucide-react circuit-to-svg @tscircuit/props @tscircuit/schematic-viewer --platform browser --format esm --dts",
     "build:css": "bun run scripts/build-css.ts",
     "build:css:watch": "chokidar 'lib/components/**/*.tsx' -c 'bun run build:css'",
     "build:site": "cosmos-export && bun run build:iframe",
@@ -58,7 +58,6 @@
     "@tscircuit/internal-dynamic-import": "^0.0.15",
     "@tscircuit/pcb-viewer": "1.11.393",
     "@tscircuit/props": "^0.0.612",
-    "@tscircuit/schematic-viewer": "^2.0.89",
     "@types/bun": "latest",
     "@types/debug": "^4.1.12",
     "@types/react": "^19.1.10",
@@ -67,7 +66,7 @@
     "@vitejs/plugin-react": "^5.0.0",
     "autoprefixer": "^10.4.20",
     "chokidar-cli": "^3.0.0",
-    "circuit-json": "^0.0.465",
+    "circuit-json": "^0.0.479",
     "circuit-json-to-bom-csv": "^0.0.15",
     "circuit-json-to-gerber": "^0.0.100",
     "circuit-json-to-kicad": "^0.0.196",
@@ -120,6 +119,7 @@
   "dependencies": {
     "@tscircuit/core": "^0.0.1705",
     "@tscircuit/eval": "^0.0.1315",
+    "@tscircuit/schematic-viewer": "github:ShiboSoftwareDev/schematic-viewer#646eb3f",
     "@tscircuit/solver-utils": "^0.0.7",
     "debug": "^4.4.0",
     "format-si-unit": "^0.0.12"

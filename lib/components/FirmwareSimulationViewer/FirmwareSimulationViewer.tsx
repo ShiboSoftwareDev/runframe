@@ -1,4 +1,4 @@
-import { SchematicViewer } from "@tscircuit/schematic-viewer"
+import { FirmwareSimulationSchematicViewer } from "@tscircuit/schematic-viewer"
 import type { CircuitJson } from "circuit-json"
 import {
   AlertTriangle,
@@ -41,18 +41,63 @@ export interface FirmwareSimulationViewerProps {
   }
 }
 
-const statusLabels: Record<FirmwareSimulationState["display_status"], string> =
-  {
-    not_configured: "Not configured",
-    stopped: "USB unplugged",
-    building: "Building firmware",
-    programming: "Programming over USB",
-    bootloader: "SAM-BA bootloader",
-    ready: "Application running",
-    power_fault: "USB overcurrent fault",
-    hardware_fault: "Hardware check failed",
-    error: "Action failed",
+const getStatusLabel = (
+  displayStatus: FirmwareSimulationState["display_status"],
+): string => {
+  switch (displayStatus) {
+    case "not_configured":
+      return "Not configured"
+    case "stopped":
+      return "USB unplugged"
+    case "building":
+      return "Building firmware"
+    case "programming":
+      return "Programming over USB"
+    case "bootloader":
+      return "SAM-BA bootloader"
+    case "ready":
+      return "Application running"
+    case "power_fault":
+      return "USB overcurrent fault"
+    case "hardware_fault":
+      return "Hardware check failed"
+    case "error":
+      return "Action failed"
   }
+}
+
+const startFirmwarePolling = (request: {
+  apiBaseUrl: string
+  onState: (firmwareSimulation: FirmwareSimulationState) => void
+  onError: (error: Error) => void
+}): (() => void) => {
+  let isCancelled = false
+  let isPolling = false
+  const intervalId = window.setInterval(() => {
+    if (isPolling) return
+    isPolling = true
+    void getFirmwareSimulation(request.apiBaseUrl)
+      .then((firmwareSimulation) => {
+        if (!isCancelled) request.onState(firmwareSimulation)
+      })
+      .catch((error) => {
+        if (!isCancelled) {
+          request.onError(
+            error instanceof Error
+              ? error
+              : new Error("Firmware execution stopped"),
+          )
+        }
+      })
+      .finally(() => {
+        isPolling = false
+      })
+  }, 180)
+  return () => {
+    isCancelled = true
+    window.clearInterval(intervalId)
+  }
+}
 
 const StepNumber = ({ number }: { number: number }) => (
   <span className="rf-flex rf-h-5 rf-w-5 rf-flex-none rf-items-center rf-justify-center rf-rounded-full rf-bg-slate-900 rf-text-[10px] rf-font-semibold rf-text-white">
@@ -155,26 +200,12 @@ export const FirmwareSimulationViewer = ({
 
   useEffect(() => {
     if (!isRunning || isUpdating) return
-    let isCancelled = false
-    const timeout = window.setTimeout(async () => {
-      try {
-        const nextState = await getFirmwareSimulation(apiBaseUrl)
-        if (!isCancelled) setFirmwareSimulation(nextState)
-      } catch (error) {
-        if (!isCancelled) {
-          setRequestError(
-            error instanceof Error
-              ? error.message
-              : "Firmware execution stopped",
-          )
-        }
-      }
-    }, 180)
-    return () => {
-      isCancelled = true
-      window.clearTimeout(timeout)
-    }
-  }, [apiBaseUrl, firmwareSimulation?.virtual_time_ms, isRunning, isUpdating])
+    return startFirmwarePolling({
+      apiBaseUrl,
+      onState: setFirmwareSimulation,
+      onError: (error) => setRequestError(error.message),
+    })
+  }, [apiBaseUrl, isRunning, isUpdating])
 
   const project = firmwareSimulation?.firmware_project
   const usb = firmwareSimulation?.usb
@@ -182,19 +213,26 @@ export const FirmwareSimulationViewer = ({
   const resetControl = firmwareSimulation?.reset_control
   const isSourceDirty = firmwareSource?.content !== sourceCode
   const canProgram =
-    hardwareCheck?.status === "passed" &&
+    hardwareCheck?.is_complete === true &&
+    !hardwareCheck.has_errors &&
     usb?.is_enumerated === true &&
-    usb.device_mode === "sam_ba_bootloader" &&
+    firmwareSimulation?.is_in_bootloader === true &&
     (project?.is_build_current ?? true)
 
   return (
     <div className="rf-flex rf-h-full rf-min-h-[620px] rf-bg-slate-50">
       <div className="rf-min-w-0 rf-flex-1 rf-bg-white">
-        <SchematicViewer
+        <FirmwareSimulationSchematicViewer
           circuitJson={circuitJson}
           containerStyle={{ height: "100%" }}
-          css={schematicSvgOptions?.css}
+          schematicCss={schematicSvgOptions?.css}
           className={schematicSvgOptions?.className}
+          buttons={firmwareSimulation?.buttons ?? []}
+          leds={firmwareSimulation?.leds ?? []}
+          isPowered={usb?.is_powered === true}
+          onButtonChange={(request) =>
+            void setPhysicalButton(request.component_name, request.is_pressed)
+          }
         />
       </div>
 
@@ -221,8 +259,8 @@ export const FirmwareSimulationViewer = ({
             </span>
             <span
               className={`rf-rounded-full rf-px-2 rf-py-1 rf-text-[11px] rf-font-medium ${
-                firmwareSimulation?.display_status === "power_fault" ||
-                firmwareSimulation?.display_status === "hardware_fault"
+                firmwareSimulation?.has_power_fault ||
+                firmwareSimulation?.has_hardware_fault
                   ? "rf-bg-red-100 rf-text-red-700"
                   : isRunning
                     ? "rf-bg-emerald-100 rf-text-emerald-700"
@@ -232,7 +270,7 @@ export const FirmwareSimulationViewer = ({
               }`}
             >
               {firmwareSimulation
-                ? statusLabels[firmwareSimulation.display_status]
+                ? getStatusLabel(firmwareSimulation.display_status)
                 : "Connecting"}
             </span>
           </div>
@@ -244,7 +282,7 @@ export const FirmwareSimulationViewer = ({
             <span>
               USB device: {usb?.is_enumerated ? "enumerated" : "not enumerated"}
             </span>
-            <span>Host port: {usb?.port_status.replaceAll("_", " ")}</span>
+            <span>Host port: {usb?.display_status.replaceAll("_", " ")}</span>
           </div>
         </div>
 
@@ -364,29 +402,29 @@ export const FirmwareSimulationViewer = ({
           </Button>
         </section>
 
-        {hardwareCheck && hardwareCheck.status !== "unchecked" && (
+        {hardwareCheck?.is_complete && (
           <section
             className={`rf-rounded-lg rf-border rf-p-3 ${
-              hardwareCheck.status === "passed"
-                ? "rf-border-emerald-200 rf-bg-emerald-50"
-                : "rf-border-red-200 rf-bg-red-50"
+              hardwareCheck.has_errors
+                ? "rf-border-red-200 rf-bg-red-50"
+                : "rf-border-emerald-200 rf-bg-emerald-50"
             }`}
           >
             <div
               className={`rf-flex rf-items-center rf-gap-2 rf-text-xs rf-font-semibold ${
-                hardwareCheck.status === "passed"
-                  ? "rf-text-emerald-800"
-                  : "rf-text-red-800"
+                hardwareCheck.has_errors
+                  ? "rf-text-red-800"
+                  : "rf-text-emerald-800"
               }`}
             >
-              {hardwareCheck.status === "passed" ? (
-                <ShieldCheck className="rf-h-4 rf-w-4" />
-              ) : (
+              {hardwareCheck.has_errors ? (
                 <ZapOff className="rf-h-4 rf-w-4" />
+              ) : (
+                <ShieldCheck className="rf-h-4 rf-w-4" />
               )}
-              {hardwareCheck.status === "passed"
-                ? "Physical hardware checks passed"
-                : "Physical hardware fault"}
+              {hardwareCheck.has_errors
+                ? "Physical hardware fault"
+                : "Physical hardware checks passed"}
             </div>
             {hardwareCheck.issues.length > 0 && (
               <ul className="rf-mt-2 rf-list-disc rf-space-y-1 rf-pl-4 rf-text-[10px] rf-leading-4 rf-text-red-700">
@@ -483,7 +521,7 @@ export const FirmwareSimulationViewer = ({
           </Button>
           {!canProgram && !isRunning && (
             <p className="rf-mt-2 rf-text-[10px] rf-text-slate-500">
-              {hardwareCheck?.status === "failed"
+              {hardwareCheck?.has_errors
                 ? "Fix the reported hardware faults before programming."
                 : !project?.is_build_current
                   ? "Build the current source before programming."
@@ -523,83 +561,10 @@ export const FirmwareSimulationViewer = ({
               </div>
             </div>
 
-            <div className="rf-mt-3">
-              <h4 className="rf-text-[10px] rf-font-semibold rf-uppercase rf-tracking-wide rf-text-slate-500">
-                Momentary switches
-              </h4>
-              <div className="rf-mt-2 rf-space-y-2">
-                {firmwareSimulation.buttons.map((button) => (
-                  <button
-                    type="button"
-                    key={button.component_name}
-                    onPointerDown={(event) => {
-                      event.currentTarget.setPointerCapture(event.pointerId)
-                      void setPhysicalButton(button.component_name, true)
-                    }}
-                    onPointerUp={(event) => {
-                      event.currentTarget.releasePointerCapture(event.pointerId)
-                      void setPhysicalButton(button.component_name, false)
-                    }}
-                    onPointerCancel={() =>
-                      void setPhysicalButton(button.component_name, false)
-                    }
-                    onKeyDown={(event) => {
-                      if (
-                        !event.repeat &&
-                        (event.key === " " || event.key === "Enter")
-                      ) {
-                        void setPhysicalButton(button.component_name, true)
-                      }
-                    }}
-                    onKeyUp={(event) => {
-                      if (event.key === " " || event.key === "Enter") {
-                        void setPhysicalButton(button.component_name, false)
-                      }
-                    }}
-                    className={`rf-flex rf-w-full rf-items-center rf-justify-between rf-rounded-lg rf-border rf-px-3 rf-py-2 rf-text-left rf-text-sm rf-font-medium rf-transition-colors ${
-                      button.is_pressed
-                        ? "rf-border-blue-500 rf-bg-blue-50 rf-text-blue-700"
-                        : "rf-border-slate-200 rf-bg-white rf-text-slate-700 hover:rf-bg-slate-50"
-                    }`}
-                  >
-                    <span>{button.component_name}</span>
-                    <span className="rf-text-xs">
-                      {button.is_pressed ? "Pressed" : "Press and hold"}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="rf-mt-3">
-              <h4 className="rf-text-[10px] rf-font-semibold rf-uppercase rf-tracking-wide rf-text-slate-500">
-                LEDs
-              </h4>
-              <div className="rf-mt-2 rf-grid rf-grid-cols-2 rf-gap-2">
-                {firmwareSimulation.leds.map((led) => (
-                  <div
-                    key={led.component_name}
-                    className="rf-flex rf-items-center rf-gap-2 rf-rounded-lg rf-border rf-border-slate-200 rf-bg-white rf-p-3"
-                  >
-                    <span
-                      className={`rf-h-4 rf-w-4 rf-rounded-full rf-border ${
-                        led.is_on
-                          ? "rf-border-emerald-300 rf-bg-emerald-500 rf-shadow-[0_0_12px_rgba(16,185,129,0.8)]"
-                          : "rf-border-slate-300 rf-bg-slate-200"
-                      }`}
-                    />
-                    <div>
-                      <div className="rf-text-xs rf-font-medium rf-text-slate-700">
-                        {led.component_name}
-                      </div>
-                      <div className="rf-text-[10px] rf-text-slate-500">
-                        {led.is_on ? "On" : "Off"}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <p className="rf-mt-3 rf-text-[10px] rf-leading-4 rf-text-slate-500">
+              Use the press-and-hold switches over the schematic. Live LED
+              states are rendered beside them by the schematic viewer.
+            </p>
           </section>
         )}
       </aside>
