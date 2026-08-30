@@ -12,6 +12,13 @@ export interface FirmwareButtonState {
   is_pressed: boolean
 }
 
+export interface FirmwareDirectSwitchState {
+  component_name: string
+  led_component_name: string
+  actuation: "momentary" | "latching"
+  is_closed: boolean
+}
+
 export interface FirmwareLedState {
   component_name: string
   is_on: boolean
@@ -84,6 +91,7 @@ export interface FirmwareSimulationState {
   mcu_component_name?: string
   programming?: FirmwareProgrammingReceipt
   buttons: FirmwareButtonState[]
+  direct_switches?: FirmwareDirectSwitchState[]
   leds: FirmwareLedState[]
   error_message?: string
 }
@@ -262,6 +270,8 @@ export const updateFirmwareSimulation = async (request: {
   apiBaseUrl: string
   buttonComponentName?: string
   isPressed?: boolean
+  switchComponentName?: string
+  isClosed?: boolean
 }): Promise<FirmwareSimulationState> =>
   postFirmwareResource({
     apiBaseUrl: request.apiBaseUrl,
@@ -274,5 +284,11 @@ export const updateFirmwareSimulation = async (request: {
       ...(request.isPressed === undefined
         ? {}
         : { is_pressed: request.isPressed }),
+      ...(request.switchComponentName === undefined
+        ? {}
+        : { switch_component_name: request.switchComponentName }),
+      ...(request.isClosed === undefined
+        ? {}
+        : { is_closed: request.isClosed }),
     },
   })

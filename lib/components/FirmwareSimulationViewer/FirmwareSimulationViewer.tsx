@@ -31,6 +31,7 @@ import {
   createFirmwareSimulation,
   disconnectFirmwareUsb,
   type FirmwareButtonState,
+  type FirmwareDirectSwitchState,
   type FirmwareSource,
   type FirmwareSimulationState,
   getFirmwareSimulation,
@@ -202,6 +203,82 @@ const PhysicalSwitchRow = (request: {
   </div>
 )
 
+const DirectSwitchRow = (request: {
+  directSwitch: FirmwareDirectSwitchState
+  onSwitchChange: (componentName: string, isClosed: boolean) => void
+}) => {
+  const isMomentary = request.directSwitch.actuation === "momentary"
+  const setClosed = (isClosed: boolean) =>
+    request.onSwitchChange(request.directSwitch.component_name, isClosed)
+  return (
+    <div className="rf-flex rf-items-center rf-gap-2 rf-rounded rf-border rf-border-slate-200 rf-bg-white rf-p-2">
+      <CircleDot className="rf-h-4 rf-w-4 rf-flex-none rf-text-slate-500" />
+      <div className="rf-min-w-0 rf-flex-1">
+        <div className="rf-font-mono rf-text-[10px] rf-font-semibold rf-text-slate-700">
+          {request.directSwitch.component_name}
+        </div>
+        <div className="rf-font-mono rf-text-[8px] rf-text-slate-400">
+          CONTACT={request.directSwitch.is_closed ? "CLOSED" : "OPEN"} LOAD=
+          {request.directSwitch.led_component_name}
+        </div>
+      </div>
+      <button
+        type="button"
+        aria-pressed={request.directSwitch.is_closed}
+        className={`rf-rounded rf-border rf-px-2 rf-py-1 rf-font-mono rf-text-[9px] rf-font-semibold rf-transition-colors ${
+          request.directSwitch.is_closed
+            ? "rf-border-blue-500 rf-bg-blue-50 rf-text-blue-700"
+            : "rf-border-slate-300 rf-bg-white rf-text-slate-600 hover:rf-bg-slate-50"
+        }`}
+        onClick={() => {
+          if (!isMomentary) setClosed(!request.directSwitch.is_closed)
+        }}
+        onPointerDown={(event) => {
+          if (!isMomentary) return
+          event.preventDefault()
+          event.currentTarget.setPointerCapture(event.pointerId)
+          setClosed(true)
+        }}
+        onPointerUp={(event) => {
+          if (!isMomentary) return
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+            event.currentTarget.releasePointerCapture(event.pointerId)
+          }
+          setClosed(false)
+        }}
+        onPointerCancel={() => {
+          if (isMomentary) setClosed(false)
+        }}
+        onKeyDown={(event) => {
+          if (
+            isMomentary &&
+            (event.key === " " || event.key === "Enter") &&
+            !event.repeat
+          ) {
+            event.preventDefault()
+            setClosed(true)
+          }
+        }}
+        onKeyUp={(event) => {
+          if (isMomentary && (event.key === " " || event.key === "Enter")) {
+            event.preventDefault()
+            setClosed(false)
+          }
+        }}
+        onBlur={() => {
+          if (isMomentary) setClosed(false)
+        }}
+      >
+        {isMomentary
+          ? "HOLD"
+          : request.directSwitch.is_closed
+            ? "OPEN"
+            : "CLOSE"}
+      </button>
+    </div>
+  )
+}
+
 const LedRow = (request: {
   componentName: string
   isOn: boolean
@@ -281,6 +358,7 @@ interface FirmwareDeviceTreeProps {
   isUpdating: boolean
   onSourceCodeChange: (sourceCode: string) => void
   onButtonChange: (componentName: string, isPressed: boolean) => void
+  onDirectSwitchChange: (componentName: string, isClosed: boolean) => void
   onUsbToggle: () => void
   onReset: () => void
   onProgram: () => void
@@ -307,6 +385,14 @@ export const FirmwareDeviceTree = (request: FirmwareDeviceTreeProps) => {
           key={button.component_name}
           button={button}
           onButtonChange={request.onButtonChange}
+        />
+      ))}
+
+      {firmwareSimulation?.direct_switches?.map((directSwitch) => (
+        <DirectSwitchRow
+          key={directSwitch.component_name}
+          directSwitch={directSwitch}
+          onSwitchChange={request.onDirectSwitchChange}
         />
       ))}
 
@@ -543,6 +629,27 @@ export const FirmwareSimulationViewer = ({
     [apiBaseUrl],
   )
 
+  const setDirectSwitch = useCallback(
+    async (componentName: string, isClosed: boolean) => {
+      try {
+        setFirmwareSimulation(
+          await updateFirmwareSimulation({
+            apiBaseUrl,
+            switchComponentName: componentName,
+            isClosed,
+          }),
+        )
+      } catch (error) {
+        setRequestError(
+          error instanceof Error
+            ? error.message
+            : "Direct switch update failed",
+        )
+      }
+    },
+    [apiBaseUrl],
+  )
+
   useEffect(() => {
     let isCancelled = false
     Promise.allSettled([
@@ -633,6 +740,9 @@ export const FirmwareSimulationViewer = ({
           onSourceCodeChange={setSourceCode}
           onButtonChange={(componentName, isPressed) =>
             void setPhysicalButton(componentName, isPressed)
+          }
+          onDirectSwitchChange={(componentName, isClosed) =>
+            void setDirectSwitch(componentName, isClosed)
           }
           onUsbToggle={() =>
             void runRequest(() =>

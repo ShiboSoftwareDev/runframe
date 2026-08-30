@@ -40,6 +40,14 @@ const enumeratedState: FirmwareSimulationState = {
     presses_registered: 0,
   },
   buttons: [{ component_name: "SW1", is_pressed: false }],
+  direct_switches: [
+    {
+      component_name: "SW_DIRECT_1",
+      led_component_name: "LED_DIRECT_1",
+      actuation: "momentary",
+      is_closed: false,
+    },
+  ],
   leds: [{ component_name: "LED1", is_on: false }],
 }
 
@@ -53,6 +61,7 @@ const renderDeviceTree = (firmwareSimulation: FirmwareSimulationState) =>
       isUpdating={false}
       onSourceCodeChange={() => undefined}
       onButtonChange={() => undefined}
+      onDirectSwitchChange={() => undefined}
       onUsbToggle={() => undefined}
       onReset={() => undefined}
       onProgram={() => undefined}
@@ -80,6 +89,9 @@ test("starts as a physical I/O list without programming controls", () => {
 
   expect(shellMarkup).toContain("I/O")
   expect(markup).toContain("SW1")
+  expect(markup).toContain("SW_DIRECT_1")
+  expect(markup).toContain("CONTACT=OPEN")
+  expect(markup).toContain("LOAD=LED_DIRECT_1")
   expect(markup).toContain("LED1")
   expect(markup).toContain("SW_RESET")
   expect(markup).toContain("USB1")
