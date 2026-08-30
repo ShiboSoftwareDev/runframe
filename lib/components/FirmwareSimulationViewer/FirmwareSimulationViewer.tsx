@@ -1,18 +1,20 @@
 import { SchematicViewer } from "@tscircuit/schematic-viewer"
 import type { CircuitJson } from "circuit-json"
 import {
+  AlertTriangle,
   CheckCircle2,
   Code2,
   Cpu,
   Hammer,
   Loader2,
-  Pause,
   Play,
   PlugZap,
   RotateCcw,
   Save,
+  ShieldCheck,
   Unplug,
   Usb,
+  ZapOff,
 } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
 import { Button } from "../ui/button"
@@ -21,11 +23,11 @@ import {
   connectFirmwareUsb,
   createFirmwareSimulation,
   disconnectFirmwareUsb,
-  enterFirmwareBootloader,
   type FirmwareSource,
   type FirmwareSimulationState,
   getFirmwareSimulation,
   getFirmwareSource,
+  pressFirmwareReset,
   saveFirmwareSource,
   updateFirmwareSimulation,
 } from "./firmware-simulation-api"
@@ -47,6 +49,8 @@ const statusLabels: Record<FirmwareSimulationState["display_status"], string> =
     programming: "Programming over USB",
     bootloader: "SAM-BA bootloader",
     ready: "Application running",
+    power_fault: "USB overcurrent fault",
+    hardware_fault: "Hardware check failed",
     error: "Action failed",
   }
 
@@ -55,6 +59,9 @@ const StepNumber = ({ number }: { number: number }) => (
     {number}
   </span>
 )
+
+const formatOwners = (owners: string[]): string =>
+  owners.length > 0 ? owners.join(", ") : "unknown copper"
 
 export const FirmwareSimulationViewer = ({
   circuitJson,
@@ -68,7 +75,6 @@ export const FirmwareSimulationViewer = ({
   )
   const [sourceCode, setSourceCode] = useState("")
   const [isUpdating, setIsUpdating] = useState(false)
-  const [isAutoRunning, setIsAutoRunning] = useState(false)
   const [requestError, setRequestError] = useState<string | null>(null)
 
   const runRequest = useCallback(
@@ -91,6 +97,25 @@ export const FirmwareSimulationViewer = ({
     [],
   )
 
+  const setPhysicalButton = useCallback(
+    async (componentName: string, isPressed: boolean) => {
+      try {
+        setFirmwareSimulation(
+          await updateFirmwareSimulation({
+            apiBaseUrl,
+            buttonComponentName: componentName,
+            isPressed,
+          }),
+        )
+      } catch (error) {
+        setRequestError(
+          error instanceof Error ? error.message : "Physical switch failed",
+        )
+      }
+    },
+    [apiBaseUrl],
+  )
+
   useEffect(() => {
     let isCancelled = false
     Promise.allSettled([
@@ -110,14 +135,15 @@ export const FirmwareSimulationViewer = ({
       if (sourceResult.status === "fulfilled") {
         setFirmwareSource(sourceResult.value)
         setSourceCode(sourceResult.value.content)
-      } else if (simulationResult.status === "fulfilled") {
-        if (simulationResult.value.is_configured) {
-          setRequestError(
-            sourceResult.reason instanceof Error
-              ? sourceResult.reason.message
-              : "Firmware source editing is not configured",
-          )
-        }
+      } else if (
+        simulationResult.status === "fulfilled" &&
+        simulationResult.value.is_configured
+      ) {
+        setRequestError(
+          sourceResult.reason instanceof Error
+            ? sourceResult.reason.message
+            : "Firmware source editing is not configured",
+        )
       }
     })
     return () => {
@@ -128,36 +154,36 @@ export const FirmwareSimulationViewer = ({
   const isRunning = firmwareSimulation?.is_running === true
 
   useEffect(() => {
-    if (!isAutoRunning || !isRunning || isUpdating) return
+    if (!isRunning || isUpdating) return
+    let isCancelled = false
     const timeout = window.setTimeout(async () => {
       try {
-        setFirmwareSimulation(
-          await updateFirmwareSimulation({
-            apiBaseUrl,
-            advanceTimeMs: 50,
-          }),
-        )
+        const nextState = await getFirmwareSimulation(apiBaseUrl)
+        if (!isCancelled) setFirmwareSimulation(nextState)
       } catch (error) {
-        setIsAutoRunning(false)
-        setRequestError(
-          error instanceof Error ? error.message : "Firmware clock stopped",
-        )
+        if (!isCancelled) {
+          setRequestError(
+            error instanceof Error
+              ? error.message
+              : "Firmware execution stopped",
+          )
+        }
       }
     }, 180)
-    return () => window.clearTimeout(timeout)
-  }, [
-    apiBaseUrl,
-    firmwareSimulation?.virtual_time_ms,
-    isAutoRunning,
-    isRunning,
-    isUpdating,
-  ])
+    return () => {
+      isCancelled = true
+      window.clearTimeout(timeout)
+    }
+  }, [apiBaseUrl, firmwareSimulation?.virtual_time_ms, isRunning, isUpdating])
 
   const project = firmwareSimulation?.firmware_project
   const usb = firmwareSimulation?.usb
+  const hardwareCheck = firmwareSimulation?.hardware_check
+  const resetControl = firmwareSimulation?.reset_control
   const isSourceDirty = firmwareSource?.content !== sourceCode
   const canProgram =
-    usb?.is_connected === true &&
+    hardwareCheck?.status === "passed" &&
+    usb?.is_enumerated === true &&
     usb.device_mode === "sam_ba_bootloader" &&
     (project?.is_build_current ?? true)
 
@@ -172,7 +198,7 @@ export const FirmwareSimulationViewer = ({
         />
       </div>
 
-      <aside className="rf-flex rf-w-[420px] rf-flex-none rf-flex-col rf-gap-4 rf-overflow-y-auto rf-border-l rf-border-slate-200 rf-bg-white rf-p-4">
+      <aside className="rf-flex rf-w-[430px] rf-flex-none rf-flex-col rf-gap-4 rf-overflow-y-auto rf-border-l rf-border-slate-200 rf-bg-white rf-p-4">
         <div className="rf-flex rf-items-start rf-justify-between rf-gap-3">
           <div>
             <div className="rf-flex rf-items-center rf-gap-2 rf-text-sm rf-font-semibold rf-text-slate-900">
@@ -180,7 +206,7 @@ export const FirmwareSimulationViewer = ({
               Firmware Workbench
             </div>
             <p className="rf-mt-1 rf-text-xs rf-leading-5 rf-text-slate-500">
-              Edit, build, plug in, program, and operate the same board.
+              Physical wiring controls what can power, enumerate, and run.
             </p>
           </div>
           {isUpdating && (
@@ -195,11 +221,14 @@ export const FirmwareSimulationViewer = ({
             </span>
             <span
               className={`rf-rounded-full rf-px-2 rf-py-1 rf-text-[11px] rf-font-medium ${
-                isRunning
-                  ? "rf-bg-emerald-100 rf-text-emerald-700"
-                  : usb?.is_connected
-                    ? "rf-bg-blue-100 rf-text-blue-700"
-                    : "rf-bg-slate-200 rf-text-slate-600"
+                firmwareSimulation?.display_status === "power_fault" ||
+                firmwareSimulation?.display_status === "hardware_fault"
+                  ? "rf-bg-red-100 rf-text-red-700"
+                  : isRunning
+                    ? "rf-bg-emerald-100 rf-text-emerald-700"
+                    : usb?.is_connected
+                      ? "rf-bg-blue-100 rf-text-blue-700"
+                      : "rf-bg-slate-200 rf-text-slate-600"
               }`}
             >
               {firmwareSimulation
@@ -208,8 +237,14 @@ export const FirmwareSimulationViewer = ({
             </span>
           </div>
           <div className="rf-mt-2 rf-grid rf-grid-cols-2 rf-gap-2 rf-text-[10px] rf-text-slate-600">
-            <span>USB: {usb?.is_connected ? "plugged in" : "unplugged"}</span>
-            <span>Power: {usb?.is_powered ? "on" : "off"}</span>
+            <span>
+              USB cable: {usb?.is_connected ? "plugged in" : "unplugged"}
+            </span>
+            <span>VBUS power: {usb?.is_powered ? "present" : "off"}</span>
+            <span>
+              USB device: {usb?.is_enumerated ? "enumerated" : "not enumerated"}
+            </span>
+            <span>Host port: {usb?.port_status.replaceAll("_", " ")}</span>
           </div>
         </div>
 
@@ -303,7 +338,7 @@ export const FirmwareSimulationViewer = ({
                 Plug in the board
               </h3>
               <p className="rf-text-[10px] rf-text-slate-500">
-                USB supplies power and exposes the SAM-BA bootloader.
+                Copper and netlist checks run before the host applies VBUS.
               </p>
             </div>
           </div>
@@ -316,7 +351,7 @@ export const FirmwareSimulationViewer = ({
               runRequest(() =>
                 usb?.is_connected
                   ? disconnectFirmwareUsb(apiBaseUrl)
-                  : connectFirmwareUsb(apiBaseUrl),
+                  : connectFirmwareUsb({ apiBaseUrl, circuitJson }),
               )
             }
           >
@@ -327,22 +362,95 @@ export const FirmwareSimulationViewer = ({
             )}
             {usb?.is_connected ? "Unplug USB cable" : "Plug USB cable"}
           </Button>
-          {usb?.is_connected && usb.device_mode === "application" && (
+        </section>
+
+        {hardwareCheck && hardwareCheck.status !== "unchecked" && (
+          <section
+            className={`rf-rounded-lg rf-border rf-p-3 ${
+              hardwareCheck.status === "passed"
+                ? "rf-border-emerald-200 rf-bg-emerald-50"
+                : "rf-border-red-200 rf-bg-red-50"
+            }`}
+          >
+            <div
+              className={`rf-flex rf-items-center rf-gap-2 rf-text-xs rf-font-semibold ${
+                hardwareCheck.status === "passed"
+                  ? "rf-text-emerald-800"
+                  : "rf-text-red-800"
+              }`}
+            >
+              {hardwareCheck.status === "passed" ? (
+                <ShieldCheck className="rf-h-4 rf-w-4" />
+              ) : (
+                <ZapOff className="rf-h-4 rf-w-4" />
+              )}
+              {hardwareCheck.status === "passed"
+                ? "Physical hardware checks passed"
+                : "Physical hardware fault"}
+            </div>
+            {hardwareCheck.issues.length > 0 && (
+              <ul className="rf-mt-2 rf-list-disc rf-space-y-1 rf-pl-4 rf-text-[10px] rf-leading-4 rf-text-red-700">
+                {hardwareCheck.issues.map((issue) => (
+                  <li key={issue}>{issue}</li>
+                ))}
+              </ul>
+            )}
+            {hardwareCheck.shorts.map((short, index) => (
+              <div
+                key={`${short.layer}-${short.x_mm}-${short.y_mm}-${index}`}
+                className="rf-mt-2 rf-rounded rf-border rf-border-red-200 rf-bg-white/70 rf-p-2 rf-text-[10px] rf-leading-4 rf-text-red-800"
+              >
+                <div className="rf-flex rf-items-center rf-gap-1 rf-font-semibold">
+                  <AlertTriangle className="rf-h-3 rf-w-3" />
+                  Short on {short.layer} copper
+                </div>
+                <div>
+                  {formatOwners(short.first_owner_labels)} ↔{" "}
+                  {formatOwners(short.second_owner_labels)}
+                </div>
+                <div className="rf-font-mono">
+                  x={short.x_mm.toFixed(3)}mm, y={short.y_mm.toFixed(3)}mm
+                </div>
+              </div>
+            ))}
+          </section>
+        )}
+
+        {usb?.is_powered && resetControl && (
+          <section className="rf-rounded-lg rf-border rf-border-slate-200 rf-bg-white rf-p-3">
+            <div className="rf-flex rf-items-center rf-gap-2">
+              <RotateCcw className="rf-h-4 rf-w-4 rf-text-slate-500" />
+              <div>
+                <h3 className="rf-text-xs rf-font-semibold rf-text-slate-800">
+                  Physical reset switch
+                </h3>
+                <p className="rf-text-[10px] rf-text-slate-500">
+                  Double-press within {resetControl.max_interval_ms}ms to enter
+                  the USB bootloader.
+                </p>
+              </div>
+            </div>
             <Button
               variant="outline"
               size="sm"
-              className="rf-mt-2 rf-w-full"
+              className="rf-mt-3 rf-w-full"
               disabled={isUpdating}
-              onClick={() => {
-                setIsAutoRunning(false)
-                runRequest(() => enterFirmwareBootloader(apiBaseUrl))
-              }}
+              onClick={() =>
+                runRequest(() =>
+                  pressFirmwareReset({ apiBaseUrl, circuitJson }),
+                )
+              }
             >
               <RotateCcw className="rf-mr-2 rf-h-4 rf-w-4" />
-              Enter bootloader
+              Press {resetControl.component_name}
             </Button>
-          )}
-        </section>
+            {resetControl.presses_registered === 1 && (
+              <p className="rf-mt-2 rf-text-[10px] rf-font-medium rf-text-amber-700">
+                Reset pressed once. Press it again now to enter SAM-BA.
+              </p>
+            )}
+          </section>
+        )}
 
         <section className="rf-rounded-lg rf-border rf-border-slate-200 rf-bg-white rf-p-3">
           <div className="rf-flex rf-items-center rf-gap-2">
@@ -353,21 +461,16 @@ export const FirmwareSimulationViewer = ({
                 Program over USB
               </h3>
               <p className="rf-text-[10px] rf-text-slate-500">
-                Transfer the built binary, then execute the application.
+                Available only when the physical bootloader enumerates.
               </p>
             </div>
           </div>
           <Button
             disabled={isUpdating || !canProgram}
             onClick={() =>
-              runRequest(async () => {
-                const result = await createFirmwareSimulation({
-                  apiBaseUrl,
-                  circuitJson,
-                })
-                setIsAutoRunning(true)
-                return result
-              })
+              runRequest(() =>
+                createFirmwareSimulation({ apiBaseUrl, circuitJson }),
+              )
             }
             className="rf-mt-3 rf-w-full"
           >
@@ -380,9 +483,11 @@ export const FirmwareSimulationViewer = ({
           </Button>
           {!canProgram && !isRunning && (
             <p className="rf-mt-2 rf-text-[10px] rf-text-slate-500">
-              {project
-                ? "Build the source and plug in USB to enable programming."
-                : "Plug in USB to enable programming."}
+              {hardwareCheck?.status === "failed"
+                ? "Fix the reported hardware faults before programming."
+                : !project?.is_build_current
+                  ? "Build the current source before programming."
+                  : "Plug in USB and enter the bootloader with the reset switch."}
             </p>
           )}
         </section>
@@ -407,31 +512,51 @@ export const FirmwareSimulationViewer = ({
             <div className="rf-flex rf-items-center rf-gap-2">
               <StepNumber number={4} />
               <Play className="rf-h-4 rf-w-4 rf-text-slate-500" />
-              <h3 className="rf-text-xs rf-font-semibold rf-text-slate-800">
-                Operate the running board
-              </h3>
+              <div>
+                <h3 className="rf-text-xs rf-font-semibold rf-text-slate-800">
+                  Operate the powered board
+                </h3>
+                <p className="rf-text-[10px] rf-text-slate-500">
+                  The MCU runs continuously. Remove power or use the reset
+                  switch to stop/restart it.
+                </p>
+              </div>
             </div>
 
             <div className="rf-mt-3">
               <h4 className="rf-text-[10px] rf-font-semibold rf-uppercase rf-tracking-wide rf-text-slate-500">
-                Switches
+                Momentary switches
               </h4>
               <div className="rf-mt-2 rf-space-y-2">
                 {firmwareSimulation.buttons.map((button) => (
                   <button
                     type="button"
                     key={button.component_name}
-                    disabled={isUpdating}
-                    onClick={() =>
-                      runRequest(() =>
-                        updateFirmwareSimulation({
-                          apiBaseUrl,
-                          buttonComponentName: button.component_name,
-                          isPressed: !button.is_pressed,
-                        }),
-                      )
+                    onPointerDown={(event) => {
+                      event.currentTarget.setPointerCapture(event.pointerId)
+                      void setPhysicalButton(button.component_name, true)
+                    }}
+                    onPointerUp={(event) => {
+                      event.currentTarget.releasePointerCapture(event.pointerId)
+                      void setPhysicalButton(button.component_name, false)
+                    }}
+                    onPointerCancel={() =>
+                      void setPhysicalButton(button.component_name, false)
                     }
-                    className={`rf-flex rf-w-full rf-items-center rf-justify-between rf-rounded-lg rf-border rf-px-3 rf-py-2 rf-text-left rf-text-sm rf-font-medium rf-transition-colors disabled:rf-opacity-50 ${
+                    onKeyDown={(event) => {
+                      if (
+                        !event.repeat &&
+                        (event.key === " " || event.key === "Enter")
+                      ) {
+                        void setPhysicalButton(button.component_name, true)
+                      }
+                    }}
+                    onKeyUp={(event) => {
+                      if (event.key === " " || event.key === "Enter") {
+                        void setPhysicalButton(button.component_name, false)
+                      }
+                    }}
+                    className={`rf-flex rf-w-full rf-items-center rf-justify-between rf-rounded-lg rf-border rf-px-3 rf-py-2 rf-text-left rf-text-sm rf-font-medium rf-transition-colors ${
                       button.is_pressed
                         ? "rf-border-blue-500 rf-bg-blue-50 rf-text-blue-700"
                         : "rf-border-slate-200 rf-bg-white rf-text-slate-700 hover:rf-bg-slate-50"
@@ -439,7 +564,7 @@ export const FirmwareSimulationViewer = ({
                   >
                     <span>{button.component_name}</span>
                     <span className="rf-text-xs">
-                      {button.is_pressed ? "Pressed" : "Released"}
+                      {button.is_pressed ? "Pressed" : "Press and hold"}
                     </span>
                   </button>
                 ))}
@@ -459,7 +584,7 @@ export const FirmwareSimulationViewer = ({
                     <span
                       className={`rf-h-4 rf-w-4 rf-rounded-full rf-border ${
                         led.is_on
-                          ? "rf-border-red-300 rf-bg-red-500 rf-shadow-[0_0_12px_rgba(239,68,68,0.8)]"
+                          ? "rf-border-emerald-300 rf-bg-emerald-500 rf-shadow-[0_0_12px_rgba(16,185,129,0.8)]"
                           : "rf-border-slate-300 rf-bg-slate-200"
                       }`}
                     />
@@ -472,50 +597,6 @@ export const FirmwareSimulationViewer = ({
                       </div>
                     </div>
                   </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="rf-mt-3">
-              <div className="rf-flex rf-items-center rf-justify-between">
-                <h4 className="rf-text-[10px] rf-font-semibold rf-uppercase rf-tracking-wide rf-text-slate-500">
-                  MCU clock
-                </h4>
-                <span className="rf-font-mono rf-text-xs rf-text-slate-600">
-                  {firmwareSimulation.virtual_time_ms} ms
-                </span>
-              </div>
-              <Button
-                variant={isAutoRunning ? "default" : "outline"}
-                size="sm"
-                className="rf-mt-2 rf-w-full"
-                onClick={() => setIsAutoRunning((value) => !value)}
-              >
-                {isAutoRunning ? (
-                  <Pause className="rf-mr-2 rf-h-3 rf-w-3" />
-                ) : (
-                  <Play className="rf-mr-2 rf-h-3 rf-w-3" />
-                )}
-                {isAutoRunning ? "Pause virtual clock" : "Run continuously"}
-              </Button>
-              <div className="rf-mt-2 rf-grid rf-grid-cols-3 rf-gap-2">
-                {[1, 10, 100].map((milliseconds) => (
-                  <Button
-                    key={milliseconds}
-                    variant="outline"
-                    size="sm"
-                    disabled={isUpdating || isAutoRunning}
-                    onClick={() =>
-                      runRequest(() =>
-                        updateFirmwareSimulation({
-                          apiBaseUrl,
-                          advanceTimeMs: milliseconds,
-                        }),
-                      )
-                    }
-                  >
-                    +{milliseconds}ms
-                  </Button>
                 ))}
               </div>
             </div>

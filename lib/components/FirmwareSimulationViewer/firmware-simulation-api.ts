@@ -27,11 +27,37 @@ export interface FirmwareSimulationState {
     | "programming"
     | "bootloader"
     | "ready"
+    | "power_fault"
+    | "hardware_fault"
     | "error"
   usb: {
     is_connected: boolean
     is_powered: boolean
+    is_enumerated: boolean
+    port_status:
+      | "disconnected"
+      | "powered"
+      | "hardware_fault"
+      | "overcurrent_fault"
     device_mode: "off" | "sam_ba_bootloader" | "application"
+  }
+  hardware_check: {
+    status: "unchecked" | "passed" | "failed"
+    issues: string[]
+    shorts: Array<{
+      layer: string
+      x_mm: number
+      y_mm: number
+      first_owner_labels: string[]
+      second_owner_labels: string[]
+      pixel_count: number
+    }>
+  }
+  reset_control?: {
+    component_name: string
+    bootloader_entry_method: "double_press"
+    max_interval_ms: number
+    presses_registered: 0 | 1
   }
   firmware_project?: {
     source_file_path: string
@@ -144,20 +170,26 @@ export const buildFirmware = async (
   apiBaseUrl: string,
 ): Promise<FirmwareSimulationState> => postFirmwareAction(apiBaseUrl, "build")
 
-export const connectFirmwareUsb = async (
-  apiBaseUrl: string,
-): Promise<FirmwareSimulationState> =>
-  postFirmwareAction(apiBaseUrl, "connect_usb")
+export const connectFirmwareUsb = async (request: {
+  apiBaseUrl: string
+  circuitJson: CircuitJson
+}): Promise<FirmwareSimulationState> =>
+  postFirmwareAction(request.apiBaseUrl, "connect_usb", {
+    circuit_json: request.circuitJson,
+  })
 
 export const disconnectFirmwareUsb = async (
   apiBaseUrl: string,
 ): Promise<FirmwareSimulationState> =>
   postFirmwareAction(apiBaseUrl, "disconnect_usb")
 
-export const enterFirmwareBootloader = async (
-  apiBaseUrl: string,
-): Promise<FirmwareSimulationState> =>
-  postFirmwareAction(apiBaseUrl, "enter_bootloader")
+export const pressFirmwareReset = async (request: {
+  apiBaseUrl: string
+  circuitJson: CircuitJson
+}): Promise<FirmwareSimulationState> =>
+  postFirmwareAction(request.apiBaseUrl, "press_reset", {
+    circuit_json: request.circuitJson,
+  })
 
 export const createFirmwareSimulation = async (request: {
   apiBaseUrl: string
@@ -175,7 +207,6 @@ export const updateFirmwareSimulation = async (request: {
   apiBaseUrl: string
   buttonComponentName?: string
   isPressed?: boolean
-  advanceTimeMs?: number
 }): Promise<FirmwareSimulationState> =>
   parseResponse(
     await fetch(getEndpoint(request.apiBaseUrl, "update"), {
@@ -188,9 +219,6 @@ export const updateFirmwareSimulation = async (request: {
         ...(request.isPressed === undefined
           ? {}
           : { is_pressed: request.isPressed }),
-        ...(request.advanceTimeMs === undefined
-          ? {}
-          : { advance_time_ms: request.advanceTimeMs }),
       }),
     }),
   )
