@@ -2,12 +2,10 @@ import { FirmwareSimulationSchematicViewer } from "@tscircuit/schematic-viewer"
 import type { CircuitJson } from "circuit-json"
 import {
   AlertTriangle,
-  CheckCircle2,
   Code2,
   Cpu,
   Hammer,
   Loader2,
-  Play,
   PlugZap,
   RotateCcw,
   Save,
@@ -41,33 +39,9 @@ export interface FirmwareSimulationViewerProps {
   }
 }
 
-const getStatusLabel = (
-  displayStatus: FirmwareSimulationState["display_status"],
-): string => {
-  switch (displayStatus) {
-    case "not_configured":
-      return "Not configured"
-    case "stopped":
-      return "USB unplugged"
-    case "building":
-      return "Building firmware"
-    case "programming":
-      return "Programming over USB"
-    case "bootloader":
-      return "SAM-BA bootloader"
-    case "ready":
-      return "Application running"
-    case "power_fault":
-      return "USB overcurrent fault"
-    case "hardware_fault":
-      return "Hardware check failed"
-    case "error":
-      return "Action failed"
-  }
-}
-
 const startFirmwarePolling = (request: {
   apiBaseUrl: string
+  circuitJson: CircuitJson
   onState: (firmwareSimulation: FirmwareSimulationState) => void
   onError: (error: Error) => void
 }): (() => void) => {
@@ -76,7 +50,10 @@ const startFirmwarePolling = (request: {
   const intervalId = window.setInterval(() => {
     if (isPolling) return
     isPolling = true
-    void getFirmwareSimulation(request.apiBaseUrl)
+    void getFirmwareSimulation({
+      apiBaseUrl: request.apiBaseUrl,
+      circuitJson: request.circuitJson,
+    })
       .then((firmwareSimulation) => {
         if (!isCancelled) request.onState(firmwareSimulation)
       })
@@ -85,7 +62,7 @@ const startFirmwarePolling = (request: {
           request.onError(
             error instanceof Error
               ? error
-              : new Error("Firmware execution stopped"),
+              : new Error("Firmware state polling failed"),
           )
         }
       })
@@ -99,14 +76,30 @@ const startFirmwarePolling = (request: {
   }
 }
 
-const StepNumber = ({ number }: { number: number }) => (
-  <span className="rf-flex rf-h-5 rf-w-5 rf-flex-none rf-items-center rf-justify-center rf-rounded-full rf-bg-slate-900 rf-text-[10px] rf-font-semibold rf-text-white">
-    {number}
-  </span>
-)
+const formatDisplayStatus = (displayStatus?: string): string =>
+  displayStatus?.replaceAll("_", " ").toUpperCase() ?? "INITIALIZING"
 
 const formatOwners = (owners: string[]): string =>
-  owners.length > 0 ? owners.join(", ") : "unknown copper"
+  owners.length > 0 ? owners.join(", ") : "UNKNOWN"
+
+const TechnicalValue = (request: {
+  label: string
+  value: string
+  hasFault?: boolean
+}) => (
+  <div className="rf-rounded rf-border rf-border-slate-200 rf-bg-slate-50 rf-px-2 rf-py-1.5">
+    <div className="rf-font-mono rf-text-[8px] rf-font-semibold rf-tracking-wider rf-text-slate-400">
+      {request.label}
+    </div>
+    <div
+      className={`rf-mt-0.5 rf-font-mono rf-text-[10px] rf-font-semibold ${
+        request.hasFault ? "rf-text-red-700" : "rf-text-slate-700"
+      }`}
+    >
+      {request.value}
+    </div>
+  </div>
+)
 
 export const FirmwareSimulationViewer = ({
   circuitJson,
@@ -132,7 +125,7 @@ export const FirmwareSimulationViewer = ({
         return nextState
       } catch (error) {
         setRequestError(
-          error instanceof Error ? error.message : "Firmware simulation failed",
+          error instanceof Error ? error.message : "Firmware command failed",
         )
         return null
       } finally {
@@ -154,7 +147,7 @@ export const FirmwareSimulationViewer = ({
         )
       } catch (error) {
         setRequestError(
-          error instanceof Error ? error.message : "Physical switch failed",
+          error instanceof Error ? error.message : "GPIO input update failed",
         )
       }
     },
@@ -164,7 +157,7 @@ export const FirmwareSimulationViewer = ({
   useEffect(() => {
     let isCancelled = false
     Promise.allSettled([
-      getFirmwareSimulation(apiBaseUrl),
+      getFirmwareSimulation({ apiBaseUrl, circuitJson }),
       getFirmwareSource(apiBaseUrl),
     ]).then(([simulationResult, sourceResult]) => {
       if (isCancelled) return
@@ -174,27 +167,18 @@ export const FirmwareSimulationViewer = ({
         setRequestError(
           simulationResult.reason instanceof Error
             ? simulationResult.reason.message
-            : "Unable to load firmware simulation",
+            : "Firmware API unavailable",
         )
       }
       if (sourceResult.status === "fulfilled") {
         setFirmwareSource(sourceResult.value)
         setSourceCode(sourceResult.value.content)
-      } else if (
-        simulationResult.status === "fulfilled" &&
-        simulationResult.value.is_configured
-      ) {
-        setRequestError(
-          sourceResult.reason instanceof Error
-            ? sourceResult.reason.message
-            : "Firmware source editing is not configured",
-        )
       }
     })
     return () => {
       isCancelled = true
     }
-  }, [apiBaseUrl])
+  }, [apiBaseUrl, circuitJson])
 
   const isRunning = firmwareSimulation?.is_running === true
 
@@ -202,22 +186,22 @@ export const FirmwareSimulationViewer = ({
     if (!isRunning || isUpdating) return
     return startFirmwarePolling({
       apiBaseUrl,
+      circuitJson,
       onState: setFirmwareSimulation,
       onError: (error) => setRequestError(error.message),
     })
-  }, [apiBaseUrl, isRunning, isUpdating])
+  }, [apiBaseUrl, circuitJson, isRunning, isUpdating])
 
   const project = firmwareSimulation?.firmware_project
   const usb = firmwareSimulation?.usb
   const hardwareCheck = firmwareSimulation?.hardware_check
   const resetControl = firmwareSimulation?.reset_control
   const isSourceDirty = firmwareSource?.content !== sourceCode
-  const canProgram =
-    hardwareCheck?.is_complete === true &&
-    !hardwareCheck.has_errors &&
-    usb?.is_enumerated === true &&
-    firmwareSimulation?.is_in_bootloader === true &&
-    (project?.is_build_current ?? true)
+  const deviceMode = firmwareSimulation?.is_in_bootloader
+    ? "SAM-BA"
+    : isRunning
+      ? "APPLICATION"
+      : "OFF"
 
   return (
     <div className="rf-flex rf-h-full rf-min-h-[620px] rf-bg-slate-50">
@@ -236,336 +220,256 @@ export const FirmwareSimulationViewer = ({
         />
       </div>
 
-      <aside className="rf-flex rf-w-[430px] rf-flex-none rf-flex-col rf-gap-4 rf-overflow-y-auto rf-border-l rf-border-slate-200 rf-bg-white rf-p-4">
-        <div className="rf-flex rf-items-start rf-justify-between rf-gap-3">
-          <div>
-            <div className="rf-flex rf-items-center rf-gap-2 rf-text-sm rf-font-semibold rf-text-slate-900">
-              <Cpu className="rf-h-4 rf-w-4" />
-              Firmware Workbench
-            </div>
-            <p className="rf-mt-1 rf-text-xs rf-leading-5 rf-text-slate-500">
-              Physical wiring controls what can power, enumerate, and run.
-            </p>
+      <aside className="rf-flex rf-w-[420px] rf-flex-none rf-flex-col rf-gap-3 rf-overflow-y-auto rf-border-l rf-border-slate-200 rf-bg-white rf-p-3">
+        <header className="rf-flex rf-items-center rf-justify-between rf-gap-3 rf-border-b rf-border-slate-200 rf-pb-3">
+          <div className="rf-flex rf-items-center rf-gap-2">
+            <Cpu className="rf-h-4 rf-w-4 rf-text-slate-600" />
+            <span className="rf-text-sm rf-font-semibold rf-text-slate-900">
+              Firmware Bench
+            </span>
           </div>
-          {isUpdating && (
-            <Loader2 className="rf-h-4 rf-w-4 rf-flex-none rf-animate-spin rf-text-blue-600" />
-          )}
-        </div>
+          <div className="rf-flex rf-items-center rf-gap-2">
+            {isUpdating && (
+              <Loader2 className="rf-h-3.5 rf-w-3.5 rf-animate-spin rf-text-blue-600" />
+            )}
+            <span className="rf-font-mono rf-text-[9px] rf-font-semibold rf-text-slate-500">
+              {formatDisplayStatus(firmwareSimulation?.display_status)}
+            </span>
+          </div>
+        </header>
 
-        <div className="rf-rounded-lg rf-border rf-border-slate-200 rf-bg-slate-50 rf-p-3">
-          <div className="rf-flex rf-items-center rf-justify-between rf-gap-2">
-            <span className="rf-text-xs rf-font-medium rf-text-slate-500">
-              Bench status
-            </span>
-            <span
-              className={`rf-rounded-full rf-px-2 rf-py-1 rf-text-[11px] rf-font-medium ${
-                firmwareSimulation?.has_power_fault ||
-                firmwareSimulation?.has_hardware_fault
-                  ? "rf-bg-red-100 rf-text-red-700"
-                  : isRunning
-                    ? "rf-bg-emerald-100 rf-text-emerald-700"
-                    : usb?.is_connected
-                      ? "rf-bg-blue-100 rf-text-blue-700"
-                      : "rf-bg-slate-200 rf-text-slate-600"
-              }`}
-            >
-              {firmwareSimulation
-                ? getStatusLabel(firmwareSimulation.display_status)
-                : "Connecting"}
-            </span>
-          </div>
-          <div className="rf-mt-2 rf-grid rf-grid-cols-2 rf-gap-2 rf-text-[10px] rf-text-slate-600">
-            <span>
-              USB cable: {usb?.is_connected ? "plugged in" : "unplugged"}
-            </span>
-            <span>VBUS power: {usb?.is_powered ? "present" : "off"}</span>
-            <span>
-              USB device: {usb?.is_enumerated ? "enumerated" : "not enumerated"}
-            </span>
-            <span>Host port: {usb?.display_status.replaceAll("_", " ")}</span>
-          </div>
+        <div className="rf-grid rf-grid-cols-3 rf-gap-1.5">
+          <TechnicalValue
+            label="USB"
+            value={usb?.is_connected ? "CONNECTED" : "DISCONNECTED"}
+          />
+          <TechnicalValue
+            label="VBUS"
+            value={usb?.is_powered ? "ON" : "OFF"}
+            hasFault={firmwareSimulation?.has_power_fault}
+          />
+          <TechnicalValue
+            label="ENUM"
+            value={usb?.is_enumerated ? "YES" : "NO"}
+            hasFault={firmwareSimulation?.has_hardware_fault}
+          />
+          <TechnicalValue label="MODE" value={deviceMode} />
+          <TechnicalValue label="CPU" value={isRunning ? "RUN" : "HALT"} />
+          <TechnicalValue
+            label="PCB DRC"
+            value={
+              hardwareCheck?.is_complete
+                ? hardwareCheck.has_errors
+                  ? "FAIL"
+                  : "PASS"
+                : "NOT RUN"
+            }
+            hasFault={hardwareCheck?.has_errors}
+          />
         </div>
 
         {firmwareSimulation?.is_configured === false && (
-          <div className="rf-rounded-lg rf-border rf-border-amber-200 rf-bg-amber-50 rf-p-3 rf-text-xs rf-leading-5 rf-text-amber-800">
-            Add <code>firmwareSimulationConfigPath</code> to
-            <code className="rf-ml-1">tscircuit.config.json</code>.
-          </div>
+          <pre className="rf-rounded rf-border rf-border-amber-200 rf-bg-amber-50 rf-p-2 rf-font-mono rf-text-[10px] rf-whitespace-pre-wrap rf-text-amber-800">
+            CONFIG: firmwareSimulationConfigPath missing
+          </pre>
         )}
 
         {(requestError || firmwareSimulation?.error_message) && (
-          <div className="rf-rounded-lg rf-border rf-border-red-200 rf-bg-red-50 rf-p-3 rf-text-xs rf-whitespace-pre-wrap rf-text-red-700">
-            {requestError ?? firmwareSimulation?.error_message}
-          </div>
+          <pre className="rf-rounded rf-border rf-border-red-200 rf-bg-red-50 rf-p-2 rf-font-mono rf-text-[10px] rf-whitespace-pre-wrap rf-text-red-700">
+            {`ERROR: ${requestError ?? firmwareSimulation?.error_message}`}
+          </pre>
         )}
 
         {firmwareSource && project && (
-          <section className="rf-rounded-lg rf-border rf-border-slate-200 rf-bg-white rf-p-3">
-            <div className="rf-flex rf-items-center rf-gap-2">
-              <StepNumber number={1} />
-              <Code2 className="rf-h-4 rf-w-4 rf-text-slate-500" />
-              <div>
-                <h3 className="rf-text-xs rf-font-semibold rf-text-slate-800">
-                  Write the program
-                </h3>
-                <p className="rf-font-mono rf-text-[9px] rf-text-slate-500">
-                  {firmwareSource.file_path}
-                </p>
+          <section className="rf-rounded rf-border rf-border-slate-200 rf-bg-white rf-p-2.5">
+            <div className="rf-flex rf-items-center rf-justify-between rf-gap-2">
+              <div className="rf-flex rf-items-center rf-gap-2">
+                <Code2 className="rf-h-3.5 rf-w-3.5 rf-text-slate-500" />
+                <span className="rf-font-mono rf-text-[10px] rf-font-semibold rf-text-slate-700">
+                  SOURCE
+                </span>
               </div>
+              <span className="rf-font-mono rf-text-[9px] rf-text-slate-400">
+                {firmwareSource.file_path}
+              </span>
             </div>
             <textarea
               aria-label="Firmware source code"
               spellCheck={false}
               value={sourceCode}
               onChange={(event) => setSourceCode(event.target.value)}
-              className="rf-mt-3 rf-h-56 rf-w-full rf-resize-y rf-rounded-md rf-border rf-border-slate-300 rf-bg-slate-950 rf-p-3 rf-font-mono rf-text-[10px] rf-leading-4 rf-text-slate-100 focus:rf-border-blue-500 focus:rf-outline-none"
+              className="rf-mt-2 rf-h-56 rf-w-full rf-resize-y rf-rounded rf-border rf-border-slate-300 rf-bg-slate-950 rf-p-2.5 rf-font-mono rf-text-[10px] rf-leading-4 rf-text-slate-100 focus:rf-border-blue-500 focus:rf-outline-none"
             />
-            <div className="rf-mt-3 rf-flex rf-items-center rf-justify-between rf-gap-2">
-              <span
-                className={`rf-text-[10px] rf-font-medium ${
-                  project.is_build_current && !isSourceDirty
-                    ? "rf-text-emerald-700"
-                    : "rf-text-amber-700"
-                }`}
-              >
-                {isSourceDirty
-                  ? "Unsaved changes"
-                  : project.is_build_current
-                    ? "Artifact matches source"
-                    : "Source needs a build"}
+            <div className="rf-mt-2 rf-flex rf-items-center rf-justify-between rf-gap-2">
+              <span className="rf-font-mono rf-text-[9px] rf-text-slate-500">
+                EDITOR={isSourceDirty ? "MODIFIED" : "SAVED"} ARTIFACT=
+                {project.is_build_current ? "CURRENT" : "STALE"}
               </span>
-              <Button
-                size="sm"
-                disabled={isUpdating}
-                onClick={() =>
-                  runRequest(async () => {
-                    await saveFirmwareSource({ apiBaseUrl, sourceCode })
-                    const result = await buildFirmware(apiBaseUrl)
-                    setFirmwareSource((source) =>
-                      source ? { ...source, content: sourceCode } : source,
-                    )
-                    return result
-                  })
-                }
-              >
-                {isUpdating ? (
-                  <Loader2 className="rf-mr-2 rf-h-3 rf-w-3 rf-animate-spin" />
-                ) : (
-                  <>
-                    <Save className="rf-mr-1 rf-h-3 rf-w-3" />
-                    <Hammer className="rf-mr-2 rf-h-3 rf-w-3" />
-                  </>
-                )}
-                Save &amp; Build
-              </Button>
+              <div className="rf-flex rf-gap-1.5">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={isUpdating}
+                  onClick={() =>
+                    void runRequest(async () => {
+                      const result = await saveFirmwareSource({
+                        apiBaseUrl,
+                        sourceCode,
+                      })
+                      setFirmwareSource((source) =>
+                        source ? { ...source, content: sourceCode } : source,
+                      )
+                      return result
+                    })
+                  }
+                >
+                  <Save className="rf-mr-1.5 rf-h-3 rf-w-3" />
+                  Save
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={isUpdating}
+                  onClick={() =>
+                    void runRequest(() => buildFirmware(apiBaseUrl))
+                  }
+                >
+                  <Hammer className="rf-mr-1.5 rf-h-3 rf-w-3" />
+                  Build
+                </Button>
+              </div>
             </div>
             {project.build_output && (
-              <pre className="rf-mt-2 rf-max-h-28 rf-overflow-auto rf-whitespace-pre-wrap rf-rounded rf-bg-slate-100 rf-p-2 rf-text-[9px] rf-text-slate-600">
+              <pre className="rf-mt-2 rf-max-h-24 rf-overflow-auto rf-whitespace-pre-wrap rf-rounded rf-bg-slate-100 rf-p-2 rf-font-mono rf-text-[9px] rf-text-slate-600">
                 {project.build_output}
               </pre>
             )}
           </section>
         )}
 
-        <section className="rf-rounded-lg rf-border rf-border-slate-200 rf-bg-white rf-p-3">
-          <div className="rf-flex rf-items-center rf-gap-2">
-            <StepNumber number={2} />
-            <PlugZap className="rf-h-4 rf-w-4 rf-text-slate-500" />
-            <div>
-              <h3 className="rf-text-xs rf-font-semibold rf-text-slate-800">
-                Plug in the board
-              </h3>
-              <p className="rf-text-[10px] rf-text-slate-500">
-                Copper and netlist checks run before the host applies VBUS.
-              </p>
+        <div className="rf-grid rf-grid-cols-2 rf-gap-2">
+          <section className="rf-rounded rf-border rf-border-slate-200 rf-p-2.5">
+            <div className="rf-font-mono rf-text-[10px] rf-font-semibold rf-text-slate-700">
+              USB HOST
             </div>
+            <Button
+              variant={usb?.is_connected ? "outline" : "default"}
+              size="sm"
+              className="rf-mt-2 rf-w-full"
+              disabled={isUpdating}
+              onClick={() =>
+                void runRequest(() =>
+                  usb?.is_connected
+                    ? disconnectFirmwareUsb(apiBaseUrl)
+                    : connectFirmwareUsb({ apiBaseUrl, circuitJson }),
+                )
+              }
+            >
+              {usb?.is_connected ? (
+                <Unplug className="rf-mr-1.5 rf-h-3.5 rf-w-3.5" />
+              ) : (
+                <PlugZap className="rf-mr-1.5 rf-h-3.5 rf-w-3.5" />
+              )}
+              {usb?.is_connected ? "Disconnect" : "Connect"}
+            </Button>
+          </section>
+
+          <section className="rf-rounded rf-border rf-border-slate-200 rf-p-2.5">
+            <div className="rf-font-mono rf-text-[10px] rf-font-semibold rf-text-slate-700">
+              RESET
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="rf-mt-2 rf-w-full"
+              disabled={isUpdating || !resetControl}
+              onClick={() =>
+                void runRequest(() =>
+                  pressFirmwareReset({ apiBaseUrl, circuitJson }),
+                )
+              }
+            >
+              <RotateCcw className="rf-mr-1.5 rf-h-3.5 rf-w-3.5" />
+              {resetControl?.component_name ?? "N/A"}
+            </Button>
+          </section>
+        </div>
+
+        <section className="rf-rounded rf-border rf-border-slate-200 rf-p-2.5">
+          <div className="rf-flex rf-items-center rf-justify-between rf-gap-2">
+            <div className="rf-font-mono rf-text-[10px] rf-font-semibold rf-text-slate-700">
+              USB PROGRAMMER
+            </div>
+            <span className="rf-font-mono rf-text-[9px] rf-text-slate-400">
+              usb_sam_ba
+            </span>
           </div>
           <Button
-            variant={usb?.is_connected ? "outline" : "default"}
-            size="sm"
-            className="rf-mt-3 rf-w-full"
+            className="rf-mt-2 rf-w-full"
             disabled={isUpdating}
             onClick={() =>
-              runRequest(() =>
-                usb?.is_connected
-                  ? disconnectFirmwareUsb(apiBaseUrl)
-                  : connectFirmwareUsb({ apiBaseUrl, circuitJson }),
+              void runRequest(() =>
+                createFirmwareSimulation({ apiBaseUrl, circuitJson }),
               )
             }
           >
-            {usb?.is_connected ? (
-              <Unplug className="rf-mr-2 rf-h-4 rf-w-4" />
-            ) : (
-              <PlugZap className="rf-mr-2 rf-h-4 rf-w-4" />
-            )}
-            {usb?.is_connected ? "Unplug USB cable" : "Plug USB cable"}
+            <Usb className="rf-mr-1.5 rf-h-3.5 rf-w-3.5" />
+            Run Programmer
           </Button>
         </section>
 
         {hardwareCheck?.is_complete && (
           <section
-            className={`rf-rounded-lg rf-border rf-p-3 ${
+            className={`rf-rounded rf-border rf-p-2.5 ${
               hardwareCheck.has_errors
                 ? "rf-border-red-200 rf-bg-red-50"
                 : "rf-border-emerald-200 rf-bg-emerald-50"
             }`}
           >
             <div
-              className={`rf-flex rf-items-center rf-gap-2 rf-text-xs rf-font-semibold ${
+              className={`rf-flex rf-items-center rf-gap-2 rf-font-mono rf-text-[10px] rf-font-semibold ${
                 hardwareCheck.has_errors
                   ? "rf-text-red-800"
                   : "rf-text-emerald-800"
               }`}
             >
               {hardwareCheck.has_errors ? (
-                <ZapOff className="rf-h-4 rf-w-4" />
+                <ZapOff className="rf-h-3.5 rf-w-3.5" />
               ) : (
-                <ShieldCheck className="rf-h-4 rf-w-4" />
+                <ShieldCheck className="rf-h-3.5 rf-w-3.5" />
               )}
-              {hardwareCheck.has_errors
-                ? "Physical hardware fault"
-                : "Physical hardware checks passed"}
+              PCB_DRC={hardwareCheck.has_errors ? "FAIL" : "PASS"}
             </div>
-            {hardwareCheck.issues.length > 0 && (
-              <ul className="rf-mt-2 rf-list-disc rf-space-y-1 rf-pl-4 rf-text-[10px] rf-leading-4 rf-text-red-700">
-                {hardwareCheck.issues.map((issue) => (
-                  <li key={issue}>{issue}</li>
-                ))}
-              </ul>
-            )}
+            {hardwareCheck.issues.map((issue) => (
+              <div
+                key={issue}
+                className="rf-mt-1 rf-font-mono rf-text-[9px] rf-text-red-700"
+              >
+                {issue}
+              </div>
+            ))}
             {hardwareCheck.shorts.map((short, index) => (
               <div
                 key={`${short.layer}-${short.x_mm}-${short.y_mm}-${index}`}
-                className="rf-mt-2 rf-rounded rf-border rf-border-red-200 rf-bg-white/70 rf-p-2 rf-text-[10px] rf-leading-4 rf-text-red-800"
+                className="rf-mt-1.5 rf-rounded rf-border rf-border-red-200 rf-bg-white/70 rf-p-1.5 rf-font-mono rf-text-[9px] rf-text-red-800"
               >
                 <div className="rf-flex rf-items-center rf-gap-1 rf-font-semibold">
                   <AlertTriangle className="rf-h-3 rf-w-3" />
-                  Short on {short.layer} copper
+                  SHORT {short.layer} X={short.x_mm.toFixed(3)} Y=
+                  {short.y_mm.toFixed(3)}
                 </div>
                 <div>
                   {formatOwners(short.first_owner_labels)} ↔{" "}
                   {formatOwners(short.second_owner_labels)}
-                </div>
-                <div className="rf-font-mono">
-                  x={short.x_mm.toFixed(3)}mm, y={short.y_mm.toFixed(3)}mm
                 </div>
               </div>
             ))}
           </section>
         )}
 
-        {usb?.is_powered && resetControl && (
-          <section className="rf-rounded-lg rf-border rf-border-slate-200 rf-bg-white rf-p-3">
-            <div className="rf-flex rf-items-center rf-gap-2">
-              <RotateCcw className="rf-h-4 rf-w-4 rf-text-slate-500" />
-              <div>
-                <h3 className="rf-text-xs rf-font-semibold rf-text-slate-800">
-                  Physical reset switch
-                </h3>
-                <p className="rf-text-[10px] rf-text-slate-500">
-                  Double-press within {resetControl.max_interval_ms}ms to enter
-                  the USB bootloader.
-                </p>
-              </div>
-            </div>
-            <Button
-              variant="outline"
-              size="sm"
-              className="rf-mt-3 rf-w-full"
-              disabled={isUpdating}
-              onClick={() =>
-                runRequest(() =>
-                  pressFirmwareReset({ apiBaseUrl, circuitJson }),
-                )
-              }
-            >
-              <RotateCcw className="rf-mr-2 rf-h-4 rf-w-4" />
-              Press {resetControl.component_name}
-            </Button>
-            {resetControl.presses_registered === 1 && (
-              <p className="rf-mt-2 rf-text-[10px] rf-font-medium rf-text-amber-700">
-                Reset pressed once. Press it again now to enter SAM-BA.
-              </p>
-            )}
-          </section>
-        )}
-
-        <section className="rf-rounded-lg rf-border rf-border-slate-200 rf-bg-white rf-p-3">
-          <div className="rf-flex rf-items-center rf-gap-2">
-            <StepNumber number={3} />
-            <Usb className="rf-h-4 rf-w-4 rf-text-slate-500" />
-            <div>
-              <h3 className="rf-text-xs rf-font-semibold rf-text-slate-800">
-                Program over USB
-              </h3>
-              <p className="rf-text-[10px] rf-text-slate-500">
-                Available only when the physical bootloader enumerates.
-              </p>
-            </div>
-          </div>
-          <Button
-            disabled={isUpdating || !canProgram}
-            onClick={() =>
-              runRequest(() =>
-                createFirmwareSimulation({ apiBaseUrl, circuitJson }),
-              )
-            }
-            className="rf-mt-3 rf-w-full"
-          >
-            {isUpdating ? (
-              <Loader2 className="rf-mr-2 rf-h-4 rf-w-4 rf-animate-spin" />
-            ) : (
-              <Usb className="rf-mr-2 rf-h-4 rf-w-4" />
-            )}
-            Program Firmware over USB
-          </Button>
-          {!canProgram && !isRunning && (
-            <p className="rf-mt-2 rf-text-[10px] rf-text-slate-500">
-              {hardwareCheck?.has_errors
-                ? "Fix the reported hardware faults before programming."
-                : !project?.is_build_current
-                  ? "Build the current source before programming."
-                  : "Plug in USB and enter the bootloader with the reset switch."}
-            </p>
-          )}
-        </section>
-
         {firmwareSimulation?.programming && (
-          <div className="rf-rounded-lg rf-border rf-border-emerald-200 rf-bg-emerald-50 rf-p-3">
-            <div className="rf-flex rf-items-center rf-gap-2 rf-text-xs rf-font-semibold rf-text-emerald-800">
-              <CheckCircle2 className="rf-h-4 rf-w-4" />
-              USB programming verified
-            </div>
-            <div className="rf-mt-2 rf-text-xs rf-text-emerald-700">
-              {firmwareSimulation.programming.bytes_written} bytes written
-            </div>
-            <div className="rf-mt-1 rf-break-all rf-font-mono rf-text-[9px] rf-leading-4 rf-text-emerald-700">
-              {firmwareSimulation.programming.sha256}
-            </div>
-          </div>
-        )}
-
-        {isRunning && (
-          <section className="rf-rounded-lg rf-border rf-border-slate-200 rf-bg-white rf-p-3">
-            <div className="rf-flex rf-items-center rf-gap-2">
-              <StepNumber number={4} />
-              <Play className="rf-h-4 rf-w-4 rf-text-slate-500" />
-              <div>
-                <h3 className="rf-text-xs rf-font-semibold rf-text-slate-800">
-                  Operate the powered board
-                </h3>
-                <p className="rf-text-[10px] rf-text-slate-500">
-                  The MCU runs continuously. Remove power or use the reset
-                  switch to stop/restart it.
-                </p>
-              </div>
-            </div>
-
-            <p className="rf-mt-3 rf-text-[10px] rf-leading-4 rf-text-slate-500">
-              Use the press-and-hold switches over the schematic. Live LED
-              states are rendered beside them by the schematic viewer.
-            </p>
-          </section>
+          <pre className="rf-rounded rf-border rf-border-emerald-200 rf-bg-emerald-50 rf-p-2.5 rf-font-mono rf-text-[9px] rf-whitespace-pre-wrap rf-text-emerald-800">
+            {`PROGRAMMER=OK\nMETHOD=${firmwareSimulation.programming.method}\nBYTES=${firmwareSimulation.programming.bytes_written}\nSHA256=${firmwareSimulation.programming.sha256}`}
+          </pre>
         )}
       </aside>
     </div>

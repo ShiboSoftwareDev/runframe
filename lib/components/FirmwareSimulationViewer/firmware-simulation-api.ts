@@ -139,19 +139,16 @@ const parseResponse = async (
   return responseBody.firmware_simulation
 }
 
-export const getFirmwareSimulation = async (
-  apiBaseUrl: string,
-): Promise<FirmwareSimulationState> =>
-  parseResponse(
-    await fetch(
-      getEndpoint({
-        apiBaseUrl,
-        resource: "firmware_simulation",
-        verb: "get",
-      }),
-      { cache: "no-store" },
-    ),
-  )
+export const getFirmwareSimulation = async (request: {
+  apiBaseUrl: string
+  circuitJson: CircuitJson
+}): Promise<FirmwareSimulationState> =>
+  postFirmwareResource({
+    apiBaseUrl: request.apiBaseUrl,
+    resource: "firmware_simulation",
+    verb: "get",
+    requestBody: { circuit_json: request.circuitJson },
+  })
 
 export const getFirmwareSource = async (
   apiBaseUrl: string,

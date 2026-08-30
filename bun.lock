@@ -6,7 +6,7 @@
       "dependencies": {
         "@tscircuit/core": "^0.0.1705",
         "@tscircuit/eval": "^0.0.1315",
-        "@tscircuit/schematic-viewer": "github:ShiboSoftwareDev/schematic-viewer#646eb3f",
+        "@tscircuit/schematic-viewer": "github:ShiboSoftwareDev/schematic-viewer#1c3e02d",
         "@tscircuit/solver-utils": "^0.0.7",
         "debug": "^4.4.0",
         "format-si-unit": "^0.0.12",
@@ -604,7 +604,7 @@
 
     "@tscircuit/schematic-trace-solver": ["@tscircuit/schematic-trace-solver@0.0.134", "", { "peerDependencies": { "typescript": "^5" } }, "sha512-lfnY6zZnAtQonvclGed0TIb8U7MYSKBzNEjLaTg44AnXO/22huds8JSfUjhEF0qHPEhk0KxtH9tCLBQlNJk8IQ=="],
 
-    "@tscircuit/schematic-viewer": ["@tscircuit/schematic-viewer@github:ShiboSoftwareDev/schematic-viewer#646eb3f", { "dependencies": { "@radix-ui/react-dropdown-menu": "^2.1.16", "@tscircuit/circuit-json-util": "^0.0.108", "circuit-json": "^0.0.479", "circuit-to-svg": "^0.0.410", "debug": "^4.4.0", "fflate": "^0.8.3", "performance-now": "^2.1.0", "use-mouse-matrix-transform": "^1.2.2" }, "peerDependencies": { "tscircuit": "*", "typescript": "^5.0.0" } }, "ShiboSoftwareDev-schematic-viewer-646eb3f"],
+    "@tscircuit/schematic-viewer": ["@tscircuit/schematic-viewer@github:ShiboSoftwareDev/schematic-viewer#1c3e02d", { "dependencies": { "@radix-ui/react-dropdown-menu": "^2.1.16", "@tscircuit/circuit-json-util": "^0.0.108", "circuit-json": "^0.0.479", "circuit-to-svg": "^0.0.410", "debug": "^4.4.0", "fflate": "^0.8.3", "performance-now": "^2.1.0", "use-mouse-matrix-transform": "^1.2.2" }, "peerDependencies": { "tscircuit": "*", "typescript": "^5.0.0" } }, "ShiboSoftwareDev-schematic-viewer-1c3e02d"],
 
     "@tscircuit/simple-3d-svg": ["@tscircuit/simple-3d-svg@0.0.41", "", { "dependencies": { "fast-xml-parser": "^5.2.5", "fflate": "^0.8.2" } }, "sha512-2iwhHhMLElq5t0fcC0Gr7cCpZhEOAKh+6NN0NIJ9YWUCcsB7UN8uYko7jqNTxDlYOe6E0ZYaDZWsQ3amOZ3dlw=="],
 
