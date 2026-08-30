@@ -37,6 +37,7 @@ export interface FirmwareSimulationState {
     | "hardware_fault"
     | "error"
   usb: {
+    connector_component_name?: string
     is_connected: boolean
     is_powered: boolean
     is_enumerated: boolean

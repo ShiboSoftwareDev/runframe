@@ -1,26 +1,36 @@
-import { FirmwareSimulationSchematicViewer } from "@tscircuit/schematic-viewer"
+import { SchematicViewer } from "@tscircuit/schematic-viewer"
 import type { CircuitJson } from "circuit-json"
 import {
   AlertTriangle,
+  Binary,
+  ChevronRight,
+  CircleDot,
   Code2,
   Cpu,
   Hammer,
+  Lightbulb,
   Loader2,
   PlugZap,
   RotateCcw,
   Save,
-  ShieldCheck,
   Unplug,
   Usb,
   ZapOff,
 } from "lucide-react"
-import { useCallback, useEffect, useState } from "react"
+import {
+  type KeyboardEvent,
+  type PointerEvent,
+  useCallback,
+  useEffect,
+  useState,
+} from "react"
 import { Button } from "../ui/button"
 import {
   buildFirmware,
   connectFirmwareUsb,
   createFirmwareSimulation,
   disconnectFirmwareUsb,
+  type FirmwareButtonState,
   type FirmwareSource,
   type FirmwareSimulationState,
   getFirmwareSimulation,
@@ -79,27 +89,406 @@ const startFirmwarePolling = (request: {
 const formatDisplayStatus = (displayStatus?: string): string =>
   displayStatus?.replaceAll("_", " ").toUpperCase() ?? "INITIALIZING"
 
-const formatOwners = (owners: string[]): string =>
-  owners.length > 0 ? owners.join(", ") : "UNKNOWN"
+const setSwitchPressed = (request: {
+  componentName: string
+  isPressed: boolean
+  onButtonChange: (componentName: string, isPressed: boolean) => void
+}) => {
+  request.onButtonChange(request.componentName, request.isPressed)
+}
 
-const TechnicalValue = (request: {
-  label: string
-  value: string
-  hasFault?: boolean
+const releaseSwitchPointer = (request: {
+  event: PointerEvent<HTMLButtonElement>
+  componentName: string
+  onButtonChange: (componentName: string, isPressed: boolean) => void
+}) => {
+  if (request.event.currentTarget.hasPointerCapture(request.event.pointerId)) {
+    request.event.currentTarget.releasePointerCapture(request.event.pointerId)
+  }
+  setSwitchPressed({
+    componentName: request.componentName,
+    isPressed: false,
+    onButtonChange: request.onButtonChange,
+  })
+}
+
+const changeSwitchFromKeyboard = (request: {
+  event: KeyboardEvent<HTMLButtonElement>
+  componentName: string
+  isPressed: boolean
+  onButtonChange: (componentName: string, isPressed: boolean) => void
+}) => {
+  if (request.event.key !== " " && request.event.key !== "Enter") return
+  request.event.preventDefault()
+  if (request.event.repeat && request.isPressed) return
+  setSwitchPressed({
+    componentName: request.componentName,
+    isPressed: request.isPressed,
+    onButtonChange: request.onButtonChange,
+  })
+}
+
+const PhysicalSwitchRow = (request: {
+  button: FirmwareButtonState
+  onButtonChange: (componentName: string, isPressed: boolean) => void
 }) => (
-  <div className="rf-rounded rf-border rf-border-slate-200 rf-bg-slate-50 rf-px-2 rf-py-1.5">
-    <div className="rf-font-mono rf-text-[8px] rf-font-semibold rf-tracking-wider rf-text-slate-400">
-      {request.label}
+  <div className="rf-flex rf-items-center rf-gap-2 rf-rounded rf-border rf-border-slate-200 rf-bg-white rf-p-2">
+    <CircleDot className="rf-h-4 rf-w-4 rf-flex-none rf-text-slate-500" />
+    <div className="rf-min-w-0 rf-flex-1">
+      <div className="rf-font-mono rf-text-[10px] rf-font-semibold rf-text-slate-700">
+        {request.button.component_name}
+      </div>
+      <div className="rf-font-mono rf-text-[8px] rf-text-slate-400">
+        DIGITAL_INPUT={request.button.is_pressed ? "ACTIVE" : "INACTIVE"}
+      </div>
     </div>
-    <div
-      className={`rf-mt-0.5 rf-font-mono rf-text-[10px] rf-font-semibold ${
-        request.hasFault ? "rf-text-red-700" : "rf-text-slate-700"
+    <button
+      type="button"
+      aria-pressed={request.button.is_pressed}
+      className={`rf-rounded rf-border rf-px-2 rf-py-1 rf-font-mono rf-text-[9px] rf-font-semibold rf-transition-colors ${
+        request.button.is_pressed
+          ? "rf-border-blue-500 rf-bg-blue-50 rf-text-blue-700"
+          : "rf-border-slate-300 rf-bg-white rf-text-slate-600 hover:rf-bg-slate-50"
       }`}
+      onPointerDown={(event) => {
+        event.preventDefault()
+        event.currentTarget.setPointerCapture(event.pointerId)
+        setSwitchPressed({
+          componentName: request.button.component_name,
+          isPressed: true,
+          onButtonChange: request.onButtonChange,
+        })
+      }}
+      onPointerUp={(event) =>
+        releaseSwitchPointer({
+          event,
+          componentName: request.button.component_name,
+          onButtonChange: request.onButtonChange,
+        })
+      }
+      onPointerCancel={(event) =>
+        releaseSwitchPointer({
+          event,
+          componentName: request.button.component_name,
+          onButtonChange: request.onButtonChange,
+        })
+      }
+      onKeyDown={(event) =>
+        changeSwitchFromKeyboard({
+          event,
+          componentName: request.button.component_name,
+          isPressed: true,
+          onButtonChange: request.onButtonChange,
+        })
+      }
+      onKeyUp={(event) =>
+        changeSwitchFromKeyboard({
+          event,
+          componentName: request.button.component_name,
+          isPressed: false,
+          onButtonChange: request.onButtonChange,
+        })
+      }
+      onBlur={() =>
+        setSwitchPressed({
+          componentName: request.button.component_name,
+          isPressed: false,
+          onButtonChange: request.onButtonChange,
+        })
+      }
     >
-      {request.value}
-    </div>
+      HOLD
+    </button>
   </div>
 )
+
+const LedRow = (request: {
+  componentName: string
+  isOn: boolean
+  isPowered: boolean
+}) => {
+  const isOn = request.isPowered && request.isOn
+  return (
+    <div className="rf-flex rf-items-center rf-gap-2 rf-rounded rf-border rf-border-slate-200 rf-bg-white rf-p-2">
+      <Lightbulb className="rf-h-4 rf-w-4 rf-flex-none rf-text-slate-500" />
+      <div className="rf-min-w-0 rf-flex-1">
+        <div className="rf-font-mono rf-text-[10px] rf-font-semibold rf-text-slate-700">
+          {request.componentName}
+        </div>
+        <div className="rf-font-mono rf-text-[8px] rf-text-slate-400">
+          DIGITAL_OUTPUT={isOn ? "HIGH" : "LOW"}
+        </div>
+      </div>
+      <span
+        aria-label={`${request.componentName} ${isOn ? "on" : "off"}`}
+        className={`rf-h-3.5 rf-w-3.5 rf-rounded-full rf-border ${
+          isOn
+            ? "rf-border-emerald-300 rf-bg-emerald-500 rf-shadow-[0_0_10px_rgba(16,185,129,0.8)]"
+            : "rf-border-slate-300 rf-bg-slate-200"
+        }`}
+      />
+    </div>
+  )
+}
+
+const HardwareCheck = (request: {
+  hardwareCheck: FirmwareSimulationState["hardware_check"]
+}) => (
+  <div
+    className={`rf-mt-2 rf-rounded rf-border rf-p-2 rf-font-mono rf-text-[9px] ${
+      request.hardwareCheck.has_errors
+        ? "rf-border-red-200 rf-bg-red-50 rf-text-red-800"
+        : "rf-border-emerald-200 rf-bg-emerald-50 rf-text-emerald-800"
+    }`}
+  >
+    <div className="rf-flex rf-items-center rf-gap-1.5 rf-font-semibold">
+      {request.hardwareCheck.has_errors ? (
+        <ZapOff className="rf-h-3.5 rf-w-3.5" />
+      ) : (
+        <Binary className="rf-h-3.5 rf-w-3.5" />
+      )}
+      PCB_DRC={request.hardwareCheck.has_errors ? "FAIL" : "PASS"}
+    </div>
+    {request.hardwareCheck.issues.map((issue) => (
+      <div key={issue} className="rf-mt-1">
+        {issue}
+      </div>
+    ))}
+    {request.hardwareCheck.shorts.map((short, index) => (
+      <div
+        key={`${short.layer}-${short.x_mm}-${short.y_mm}-${index}`}
+        className="rf-mt-1.5 rf-rounded rf-border rf-border-red-200 rf-bg-white/70 rf-p-1.5"
+      >
+        <div className="rf-flex rf-items-center rf-gap-1 rf-font-semibold">
+          <AlertTriangle className="rf-h-3 rf-w-3" />
+          SHORT {short.layer} X={short.x_mm.toFixed(3)} Y=
+          {short.y_mm.toFixed(3)}
+        </div>
+        <div>
+          {short.first_owner_labels.join(", ") || "UNKNOWN"} ↔{" "}
+          {short.second_owner_labels.join(", ") || "UNKNOWN"}
+        </div>
+      </div>
+    ))}
+  </div>
+)
+
+interface FirmwareDeviceTreeProps {
+  firmwareSimulation: FirmwareSimulationState | null
+  firmwareSource: FirmwareSource | null
+  sourceCode: string
+  isSourceDirty: boolean
+  isUpdating: boolean
+  onSourceCodeChange: (sourceCode: string) => void
+  onButtonChange: (componentName: string, isPressed: boolean) => void
+  onUsbToggle: () => void
+  onReset: () => void
+  onProgram: () => void
+  onSave: () => void
+  onBuild: () => void
+}
+
+export const FirmwareDeviceTree = (request: FirmwareDeviceTreeProps) => {
+  const firmwareSimulation = request.firmwareSimulation
+  const usb = firmwareSimulation?.usb
+  const project = firmwareSimulation?.firmware_project
+  const resetControl = firmwareSimulation?.reset_control
+  const isRunning = firmwareSimulation?.is_running === true
+  const deviceMode = firmwareSimulation?.is_in_bootloader
+    ? "SAM-BA"
+    : isRunning
+      ? "APPLICATION"
+      : "OFF"
+
+  return (
+    <div className="rf-space-y-2">
+      {firmwareSimulation?.buttons.map((button) => (
+        <PhysicalSwitchRow
+          key={button.component_name}
+          button={button}
+          onButtonChange={request.onButtonChange}
+        />
+      ))}
+
+      {firmwareSimulation?.leds.map((led) => (
+        <LedRow
+          key={led.component_name}
+          componentName={led.component_name}
+          isOn={led.is_on}
+          isPowered={usb?.is_powered === true}
+        />
+      ))}
+
+      {resetControl && (
+        <div className="rf-flex rf-items-center rf-gap-2 rf-rounded rf-border rf-border-slate-200 rf-bg-white rf-p-2">
+          <RotateCcw className="rf-h-4 rf-w-4 rf-flex-none rf-text-slate-500" />
+          <div className="rf-min-w-0 rf-flex-1">
+            <div className="rf-font-mono rf-text-[10px] rf-font-semibold rf-text-slate-700">
+              {resetControl.component_name}
+            </div>
+            <div className="rf-font-mono rf-text-[8px] rf-text-slate-400">
+              RESET={resetControl.presses_registered === 1 ? "ARMED" : "IDLE"}
+            </div>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={request.isUpdating}
+            onClick={request.onReset}
+          >
+            PRESS
+          </Button>
+        </div>
+      )}
+
+      <div className="rf-rounded rf-border rf-border-slate-200 rf-bg-white rf-p-2">
+        <div className="rf-flex rf-items-center rf-gap-2">
+          <Usb className="rf-h-4 rf-w-4 rf-flex-none rf-text-slate-500" />
+          <div className="rf-min-w-0 rf-flex-1">
+            <div className="rf-font-mono rf-text-[10px] rf-font-semibold rf-text-slate-700">
+              {usb?.connector_component_name ?? "USB"}
+            </div>
+            <div className="rf-font-mono rf-text-[8px] rf-text-slate-400">
+              CABLE={usb?.is_connected ? "CONNECTED" : "DISCONNECTED"}
+            </div>
+          </div>
+          <Button
+            variant={usb?.is_connected ? "outline" : "default"}
+            size="sm"
+            disabled={request.isUpdating}
+            onClick={request.onUsbToggle}
+          >
+            {usb?.is_connected ? (
+              <Unplug className="rf-mr-1 rf-h-3.5 rf-w-3.5" />
+            ) : (
+              <PlugZap className="rf-mr-1 rf-h-3.5 rf-w-3.5" />
+            )}
+            {usb?.is_connected ? "DISCONNECT" : "CONNECT"}
+          </Button>
+        </div>
+
+        {usb?.is_connected && (
+          <div className="rf-ml-2 rf-mt-2 rf-border-l rf-border-slate-300 rf-pl-3">
+            <div className="rf-grid rf-grid-cols-3 rf-gap-1.5 rf-font-mono rf-text-[8px]">
+              <div className="rf-rounded rf-bg-slate-50 rf-p-1.5">
+                VBUS={usb.is_powered ? "ON" : "OFF"}
+              </div>
+              <div className="rf-rounded rf-bg-slate-50 rf-p-1.5">
+                ENUM={usb.is_enumerated ? "YES" : "NO"}
+              </div>
+              <div className="rf-rounded rf-bg-slate-50 rf-p-1.5">
+                PORT={formatDisplayStatus(usb.display_status)}
+              </div>
+            </div>
+
+            {firmwareSimulation?.hardware_check.is_complete && (
+              <HardwareCheck
+                hardwareCheck={firmwareSimulation.hardware_check}
+              />
+            )}
+
+            {usb.is_enumerated && firmwareSimulation ? (
+              <div className="rf-mt-2 rf-rounded rf-border rf-border-slate-200 rf-bg-slate-50 rf-p-2">
+                <div className="rf-flex rf-items-center rf-gap-2">
+                  <ChevronRight className="rf-h-3.5 rf-w-3.5 rf-flex-none rf-text-slate-400" />
+                  <Cpu className="rf-h-4 rf-w-4 rf-flex-none rf-text-slate-600" />
+                  <div className="rf-min-w-0 rf-flex-1">
+                    <div className="rf-font-mono rf-text-[10px] rf-font-semibold rf-text-slate-800">
+                      {firmwareSimulation.mcu_component_name ?? "MCU"}
+                    </div>
+                    <div className="rf-font-mono rf-text-[8px] rf-text-slate-400">
+                      MODE={deviceMode} CPU={isRunning ? "RUN" : "HALT"}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rf-ml-4 rf-mt-2 rf-border-l rf-border-slate-300 rf-pl-3">
+                  <div className="rf-flex rf-gap-1.5">
+                    <Button
+                      size="sm"
+                      className="rf-flex-1"
+                      disabled={request.isUpdating}
+                      onClick={request.onProgram}
+                    >
+                      <Binary className="rf-mr-1 rf-h-3.5 rf-w-3.5" />
+                      PROGRAM
+                    </Button>
+                    {project && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={request.isUpdating}
+                        onClick={request.onBuild}
+                      >
+                        <Hammer className="rf-mr-1 rf-h-3.5 rf-w-3.5" />
+                        BUILD
+                      </Button>
+                    )}
+                  </div>
+
+                  {request.firmwareSource && project && (
+                    <details className="rf-mt-2 rf-rounded rf-border rf-border-slate-200 rf-bg-white">
+                      <summary className="rf-flex rf-cursor-pointer rf-list-none rf-items-center rf-gap-2 rf-p-2">
+                        <Code2 className="rf-h-3.5 rf-w-3.5 rf-text-slate-500" />
+                        <span className="rf-min-w-0 rf-flex-1 rf-font-mono rf-text-[9px] rf-font-semibold rf-text-slate-700">
+                          {request.firmwareSource.file_path}
+                        </span>
+                        <span className="rf-font-mono rf-text-[8px] rf-text-slate-400">
+                          {request.isSourceDirty
+                            ? "MODIFIED"
+                            : project.is_build_current
+                              ? "CURRENT"
+                              : "STALE"}
+                        </span>
+                      </summary>
+                      <div className="rf-border-t rf-border-slate-200 rf-p-2">
+                        <textarea
+                          aria-label="Firmware source code"
+                          spellCheck={false}
+                          value={request.sourceCode}
+                          onChange={(event) =>
+                            request.onSourceCodeChange(event.target.value)
+                          }
+                          className="rf-h-52 rf-w-full rf-resize-y rf-rounded rf-border rf-border-slate-300 rf-bg-slate-950 rf-p-2.5 rf-font-mono rf-text-[10px] rf-leading-4 rf-text-slate-100 focus:rf-border-blue-500 focus:rf-outline-none"
+                        />
+                        <div className="rf-mt-2 rf-flex rf-justify-end">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={request.isUpdating}
+                            onClick={request.onSave}
+                          >
+                            <Save className="rf-mr-1 rf-h-3.5 rf-w-3.5" />
+                            SAVE
+                          </Button>
+                        </div>
+                        {project.build_output && (
+                          <pre className="rf-mt-2 rf-max-h-24 rf-overflow-auto rf-whitespace-pre-wrap rf-rounded rf-bg-slate-100 rf-p-2 rf-font-mono rf-text-[9px] rf-text-slate-600">
+                            {project.build_output}
+                          </pre>
+                        )}
+                      </div>
+                    </details>
+                  )}
+
+                  {firmwareSimulation.programming && (
+                    <pre className="rf-mt-2 rf-overflow-auto rf-rounded rf-border rf-border-emerald-200 rf-bg-emerald-50 rf-p-2 rf-font-mono rf-text-[8px] rf-whitespace-pre-wrap rf-text-emerald-800">
+                      {`PROGRAMMER=OK\nMETHOD=${firmwareSimulation.programming.method}\nBYTES=${firmwareSimulation.programming.bytes_written}\nSHA256=${firmwareSimulation.programming.sha256}`}
+                    </pre>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="rf-mt-2 rf-rounded rf-border rf-border-dashed rf-border-slate-300 rf-p-2 rf-font-mono rf-text-[9px] rf-text-slate-500">
+                NO_USB_DEVICE
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
 
 export const FirmwareSimulationViewer = ({
   circuitJson,
@@ -192,40 +581,25 @@ export const FirmwareSimulationViewer = ({
     })
   }, [apiBaseUrl, circuitJson, isRunning, isUpdating])
 
-  const project = firmwareSimulation?.firmware_project
-  const usb = firmwareSimulation?.usb
-  const hardwareCheck = firmwareSimulation?.hardware_check
-  const resetControl = firmwareSimulation?.reset_control
   const isSourceDirty = firmwareSource?.content !== sourceCode
-  const deviceMode = firmwareSimulation?.is_in_bootloader
-    ? "SAM-BA"
-    : isRunning
-      ? "APPLICATION"
-      : "OFF"
 
   return (
     <div className="rf-flex rf-h-full rf-min-h-[620px] rf-bg-slate-50">
       <div className="rf-min-w-0 rf-flex-1 rf-bg-white">
-        <FirmwareSimulationSchematicViewer
+        <SchematicViewer
           circuitJson={circuitJson}
-          containerStyle={{ height: "100%" }}
-          schematicCss={schematicSvgOptions?.css}
+          containerStyle={{ width: "100%", height: "100%" }}
+          css={schematicSvgOptions?.css}
           className={schematicSvgOptions?.className}
-          buttons={firmwareSimulation?.buttons ?? []}
-          leds={firmwareSimulation?.leds ?? []}
-          isPowered={usb?.is_powered === true}
-          onButtonChange={(request) =>
-            void setPhysicalButton(request.component_name, request.is_pressed)
-          }
         />
       </div>
 
-      <aside className="rf-flex rf-w-[420px] rf-flex-none rf-flex-col rf-gap-3 rf-overflow-y-auto rf-border-l rf-border-slate-200 rf-bg-white rf-p-3">
-        <header className="rf-flex rf-items-center rf-justify-between rf-gap-3 rf-border-b rf-border-slate-200 rf-pb-3">
+      <aside className="rf-flex rf-w-[420px] rf-flex-none rf-flex-col rf-gap-3 rf-overflow-y-auto rf-border-l rf-border-slate-200 rf-bg-slate-50 rf-p-3">
+        <header className="rf-flex rf-items-center rf-justify-between rf-gap-3">
           <div className="rf-flex rf-items-center rf-gap-2">
             <Cpu className="rf-h-4 rf-w-4 rf-text-slate-600" />
             <span className="rf-text-sm rf-font-semibold rf-text-slate-900">
-              Firmware Bench
+              I/O
             </span>
           </div>
           <div className="rf-flex rf-items-center rf-gap-2">
@@ -237,36 +611,6 @@ export const FirmwareSimulationViewer = ({
             </span>
           </div>
         </header>
-
-        <div className="rf-grid rf-grid-cols-3 rf-gap-1.5">
-          <TechnicalValue
-            label="USB"
-            value={usb?.is_connected ? "CONNECTED" : "DISCONNECTED"}
-          />
-          <TechnicalValue
-            label="VBUS"
-            value={usb?.is_powered ? "ON" : "OFF"}
-            hasFault={firmwareSimulation?.has_power_fault}
-          />
-          <TechnicalValue
-            label="ENUM"
-            value={usb?.is_enumerated ? "YES" : "NO"}
-            hasFault={firmwareSimulation?.has_hardware_fault}
-          />
-          <TechnicalValue label="MODE" value={deviceMode} />
-          <TechnicalValue label="CPU" value={isRunning ? "RUN" : "HALT"} />
-          <TechnicalValue
-            label="PCB DRC"
-            value={
-              hardwareCheck?.is_complete
-                ? hardwareCheck.has_errors
-                  ? "FAIL"
-                  : "PASS"
-                : "NOT RUN"
-            }
-            hasFault={hardwareCheck?.has_errors}
-          />
-        </div>
 
         {firmwareSimulation?.is_configured === false && (
           <pre className="rf-rounded rf-border rf-border-amber-200 rf-bg-amber-50 rf-p-2 rf-font-mono rf-text-[10px] rf-whitespace-pre-wrap rf-text-amber-800">
@@ -280,197 +624,47 @@ export const FirmwareSimulationViewer = ({
           </pre>
         )}
 
-        {firmwareSource && project && (
-          <section className="rf-rounded rf-border rf-border-slate-200 rf-bg-white rf-p-2.5">
-            <div className="rf-flex rf-items-center rf-justify-between rf-gap-2">
-              <div className="rf-flex rf-items-center rf-gap-2">
-                <Code2 className="rf-h-3.5 rf-w-3.5 rf-text-slate-500" />
-                <span className="rf-font-mono rf-text-[10px] rf-font-semibold rf-text-slate-700">
-                  SOURCE
-                </span>
-              </div>
-              <span className="rf-font-mono rf-text-[9px] rf-text-slate-400">
-                {firmwareSource.file_path}
-              </span>
-            </div>
-            <textarea
-              aria-label="Firmware source code"
-              spellCheck={false}
-              value={sourceCode}
-              onChange={(event) => setSourceCode(event.target.value)}
-              className="rf-mt-2 rf-h-56 rf-w-full rf-resize-y rf-rounded rf-border rf-border-slate-300 rf-bg-slate-950 rf-p-2.5 rf-font-mono rf-text-[10px] rf-leading-4 rf-text-slate-100 focus:rf-border-blue-500 focus:rf-outline-none"
-            />
-            <div className="rf-mt-2 rf-flex rf-items-center rf-justify-between rf-gap-2">
-              <span className="rf-font-mono rf-text-[9px] rf-text-slate-500">
-                EDITOR={isSourceDirty ? "MODIFIED" : "SAVED"} ARTIFACT=
-                {project.is_build_current ? "CURRENT" : "STALE"}
-              </span>
-              <div className="rf-flex rf-gap-1.5">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={isUpdating}
-                  onClick={() =>
-                    void runRequest(async () => {
-                      const result = await saveFirmwareSource({
-                        apiBaseUrl,
-                        sourceCode,
-                      })
-                      setFirmwareSource((source) =>
-                        source ? { ...source, content: sourceCode } : source,
-                      )
-                      return result
-                    })
-                  }
-                >
-                  <Save className="rf-mr-1.5 rf-h-3 rf-w-3" />
-                  Save
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={isUpdating}
-                  onClick={() =>
-                    void runRequest(() => buildFirmware(apiBaseUrl))
-                  }
-                >
-                  <Hammer className="rf-mr-1.5 rf-h-3 rf-w-3" />
-                  Build
-                </Button>
-              </div>
-            </div>
-            {project.build_output && (
-              <pre className="rf-mt-2 rf-max-h-24 rf-overflow-auto rf-whitespace-pre-wrap rf-rounded rf-bg-slate-100 rf-p-2 rf-font-mono rf-text-[9px] rf-text-slate-600">
-                {project.build_output}
-              </pre>
-            )}
-          </section>
-        )}
-
-        <div className="rf-grid rf-grid-cols-2 rf-gap-2">
-          <section className="rf-rounded rf-border rf-border-slate-200 rf-p-2.5">
-            <div className="rf-font-mono rf-text-[10px] rf-font-semibold rf-text-slate-700">
-              USB HOST
-            </div>
-            <Button
-              variant={usb?.is_connected ? "outline" : "default"}
-              size="sm"
-              className="rf-mt-2 rf-w-full"
-              disabled={isUpdating}
-              onClick={() =>
-                void runRequest(() =>
-                  usb?.is_connected
-                    ? disconnectFirmwareUsb(apiBaseUrl)
-                    : connectFirmwareUsb({ apiBaseUrl, circuitJson }),
-                )
-              }
-            >
-              {usb?.is_connected ? (
-                <Unplug className="rf-mr-1.5 rf-h-3.5 rf-w-3.5" />
-              ) : (
-                <PlugZap className="rf-mr-1.5 rf-h-3.5 rf-w-3.5" />
-              )}
-              {usb?.is_connected ? "Disconnect" : "Connect"}
-            </Button>
-          </section>
-
-          <section className="rf-rounded rf-border rf-border-slate-200 rf-p-2.5">
-            <div className="rf-font-mono rf-text-[10px] rf-font-semibold rf-text-slate-700">
-              RESET
-            </div>
-            <Button
-              variant="outline"
-              size="sm"
-              className="rf-mt-2 rf-w-full"
-              disabled={isUpdating || !resetControl}
-              onClick={() =>
-                void runRequest(() =>
-                  pressFirmwareReset({ apiBaseUrl, circuitJson }),
-                )
-              }
-            >
-              <RotateCcw className="rf-mr-1.5 rf-h-3.5 rf-w-3.5" />
-              {resetControl?.component_name ?? "N/A"}
-            </Button>
-          </section>
-        </div>
-
-        <section className="rf-rounded rf-border rf-border-slate-200 rf-p-2.5">
-          <div className="rf-flex rf-items-center rf-justify-between rf-gap-2">
-            <div className="rf-font-mono rf-text-[10px] rf-font-semibold rf-text-slate-700">
-              USB PROGRAMMER
-            </div>
-            <span className="rf-font-mono rf-text-[9px] rf-text-slate-400">
-              usb_sam_ba
-            </span>
-          </div>
-          <Button
-            className="rf-mt-2 rf-w-full"
-            disabled={isUpdating}
-            onClick={() =>
-              void runRequest(() =>
-                createFirmwareSimulation({ apiBaseUrl, circuitJson }),
+        <FirmwareDeviceTree
+          firmwareSimulation={firmwareSimulation}
+          firmwareSource={firmwareSource}
+          sourceCode={sourceCode}
+          isSourceDirty={isSourceDirty}
+          isUpdating={isUpdating}
+          onSourceCodeChange={setSourceCode}
+          onButtonChange={(componentName, isPressed) =>
+            void setPhysicalButton(componentName, isPressed)
+          }
+          onUsbToggle={() =>
+            void runRequest(() =>
+              firmwareSimulation?.usb.is_connected
+                ? disconnectFirmwareUsb(apiBaseUrl)
+                : connectFirmwareUsb({ apiBaseUrl, circuitJson }),
+            )
+          }
+          onReset={() =>
+            void runRequest(() =>
+              pressFirmwareReset({ apiBaseUrl, circuitJson }),
+            )
+          }
+          onProgram={() =>
+            void runRequest(() =>
+              createFirmwareSimulation({ apiBaseUrl, circuitJson }),
+            )
+          }
+          onBuild={() => void runRequest(() => buildFirmware(apiBaseUrl))}
+          onSave={() =>
+            void runRequest(async () => {
+              const result = await saveFirmwareSource({
+                apiBaseUrl,
+                sourceCode,
+              })
+              setFirmwareSource((source) =>
+                source ? { ...source, content: sourceCode } : source,
               )
-            }
-          >
-            <Usb className="rf-mr-1.5 rf-h-3.5 rf-w-3.5" />
-            Run Programmer
-          </Button>
-        </section>
-
-        {hardwareCheck?.is_complete && (
-          <section
-            className={`rf-rounded rf-border rf-p-2.5 ${
-              hardwareCheck.has_errors
-                ? "rf-border-red-200 rf-bg-red-50"
-                : "rf-border-emerald-200 rf-bg-emerald-50"
-            }`}
-          >
-            <div
-              className={`rf-flex rf-items-center rf-gap-2 rf-font-mono rf-text-[10px] rf-font-semibold ${
-                hardwareCheck.has_errors
-                  ? "rf-text-red-800"
-                  : "rf-text-emerald-800"
-              }`}
-            >
-              {hardwareCheck.has_errors ? (
-                <ZapOff className="rf-h-3.5 rf-w-3.5" />
-              ) : (
-                <ShieldCheck className="rf-h-3.5 rf-w-3.5" />
-              )}
-              PCB_DRC={hardwareCheck.has_errors ? "FAIL" : "PASS"}
-            </div>
-            {hardwareCheck.issues.map((issue) => (
-              <div
-                key={issue}
-                className="rf-mt-1 rf-font-mono rf-text-[9px] rf-text-red-700"
-              >
-                {issue}
-              </div>
-            ))}
-            {hardwareCheck.shorts.map((short, index) => (
-              <div
-                key={`${short.layer}-${short.x_mm}-${short.y_mm}-${index}`}
-                className="rf-mt-1.5 rf-rounded rf-border rf-border-red-200 rf-bg-white/70 rf-p-1.5 rf-font-mono rf-text-[9px] rf-text-red-800"
-              >
-                <div className="rf-flex rf-items-center rf-gap-1 rf-font-semibold">
-                  <AlertTriangle className="rf-h-3 rf-w-3" />
-                  SHORT {short.layer} X={short.x_mm.toFixed(3)} Y=
-                  {short.y_mm.toFixed(3)}
-                </div>
-                <div>
-                  {formatOwners(short.first_owner_labels)} ↔{" "}
-                  {formatOwners(short.second_owner_labels)}
-                </div>
-              </div>
-            ))}
-          </section>
-        )}
-
-        {firmwareSimulation?.programming && (
-          <pre className="rf-rounded rf-border rf-border-emerald-200 rf-bg-emerald-50 rf-p-2.5 rf-font-mono rf-text-[9px] rf-whitespace-pre-wrap rf-text-emerald-800">
-            {`PROGRAMMER=OK\nMETHOD=${firmwareSimulation.programming.method}\nBYTES=${firmwareSimulation.programming.bytes_written}\nSHA256=${firmwareSimulation.programming.sha256}`}
-          </pre>
-        )}
+              return result
+            })
+          }
+        />
       </aside>
     </div>
   )
