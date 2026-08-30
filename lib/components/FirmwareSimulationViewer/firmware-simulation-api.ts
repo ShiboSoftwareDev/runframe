@@ -23,9 +23,25 @@ export interface FirmwareSimulationState {
   display_status:
     | "not_configured"
     | "stopped"
+    | "building"
     | "programming"
+    | "bootloader"
     | "ready"
     | "error"
+  usb: {
+    is_connected: boolean
+    is_powered: boolean
+    device_mode: "off" | "sam_ba_bootloader" | "application"
+  }
+  firmware_project?: {
+    source_file_path: string
+    artifact_file_path: string
+    language: string
+    build_status: "not_built" | "building" | "succeeded" | "failed"
+    build_output?: string
+    has_build_artifact: boolean
+    is_build_current: boolean
+  }
   firmware_file_path?: string
   mcu_component_name?: string
   programming?: FirmwareProgrammingReceipt
@@ -33,6 +49,12 @@ export interface FirmwareSimulationState {
   leds: FirmwareLedState[]
   virtual_time_ms: number
   error_message?: string
+}
+
+export interface FirmwareSource {
+  file_path: string
+  language: string
+  content: string
 }
 
 interface FirmwareSimulationResponse {
@@ -44,6 +66,10 @@ interface ErrorResponse {
     error_code?: string
     message?: string
   }
+}
+
+interface FirmwareSourceResponse {
+  firmware_source: FirmwareSource
 }
 
 const getEndpoint = (apiBaseUrl: string, verb: string): string =>
@@ -74,12 +100,71 @@ export const getFirmwareSimulation = async (
     }),
   )
 
+export const getFirmwareSource = async (
+  apiBaseUrl: string,
+): Promise<FirmwareSource> => {
+  const response = await fetch(getEndpoint(apiBaseUrl, "get_source"), {
+    cache: "no-store",
+  })
+  const responseBody = (await response.json()) as
+    | FirmwareSourceResponse
+    | ErrorResponse
+  if (!response.ok || !("firmware_source" in responseBody)) {
+    throw new Error(
+      "error" in responseBody
+        ? (responseBody.error?.message ?? "Unable to load firmware source")
+        : "Unable to load firmware source",
+    )
+  }
+  return responseBody.firmware_source
+}
+
+const postFirmwareAction = async (
+  apiBaseUrl: string,
+  verb: string,
+  requestBody: object = {},
+): Promise<FirmwareSimulationState> =>
+  parseResponse(
+    await fetch(getEndpoint(apiBaseUrl, verb), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(requestBody),
+    }),
+  )
+
+export const saveFirmwareSource = async (request: {
+  apiBaseUrl: string
+  sourceCode: string
+}): Promise<FirmwareSimulationState> =>
+  postFirmwareAction(request.apiBaseUrl, "save_source", {
+    source_code: request.sourceCode,
+  })
+
+export const buildFirmware = async (
+  apiBaseUrl: string,
+): Promise<FirmwareSimulationState> => postFirmwareAction(apiBaseUrl, "build")
+
+export const connectFirmwareUsb = async (
+  apiBaseUrl: string,
+): Promise<FirmwareSimulationState> =>
+  postFirmwareAction(apiBaseUrl, "connect_usb")
+
+export const disconnectFirmwareUsb = async (
+  apiBaseUrl: string,
+): Promise<FirmwareSimulationState> =>
+  postFirmwareAction(apiBaseUrl, "disconnect_usb")
+
+export const enterFirmwareBootloader = async (
+  apiBaseUrl: string,
+): Promise<FirmwareSimulationState> =>
+  postFirmwareAction(apiBaseUrl, "enter_bootloader")
+
 export const createFirmwareSimulation = async (request: {
   apiBaseUrl: string
   circuitJson: CircuitJson
 }): Promise<FirmwareSimulationState> =>
   parseResponse(
-    await fetch(getEndpoint(request.apiBaseUrl, "create"), {
+    await fetch(getEndpoint(request.apiBaseUrl, "program"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ circuit_json: request.circuitJson }),
@@ -113,10 +198,4 @@ export const updateFirmwareSimulation = async (request: {
 export const deleteFirmwareSimulation = async (
   apiBaseUrl: string,
 ): Promise<FirmwareSimulationState> =>
-  parseResponse(
-    await fetch(getEndpoint(apiBaseUrl, "delete"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    }),
-  )
+  postFirmwareAction(apiBaseUrl, "disconnect_usb")
